@@ -22,9 +22,12 @@ export function useSummary() {
   const paper = state.accounts.paper;
   const live = state.accounts.live;
   const totalNav = paper.nav + live.nav;
-  const totalBase =
-    (paper.equitySeries[0]?.value || paper.nav) + (live.equitySeries[0]?.value || live.nav);
-  const totalPnlPct = totalBase ? (totalNav / totalBase - 1) * 100 : 0;
+  // Aggregate the per-account pnlPct (which the engine computes against
+  // initialCapital) weighted by each account's NAV. Previously this rebuilt the
+  // percentage from equitySeries[0], which drifts once the 36-point series is
+  // trimmed — the same bug fixed in the engine but missed here.
+  const totalPnlPct =
+    totalNav > 0 ? (paper.pnlPct * paper.nav + live.pnlPct * live.nav) / totalNav : 0;
   const positionCount =
     rowsForPositions(paper, state.stockStates).length +
     rowsForPositions(live, state.stockStates).length;
