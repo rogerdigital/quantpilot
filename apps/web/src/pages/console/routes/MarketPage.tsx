@@ -310,7 +310,7 @@ export function MarketPage() {
               <tbody>
                 {state.stockStates.slice(0, 5).map((stock) => {
                   const spread = stock.price * 0.002;
-                  const spreadPct = (spread / stock.price) * 100;
+                  const spreadPct = stock.price > 0 ? (spread / stock.price) * 100 : 0;
                   const liquidity =
                     stock.volume > 500000 ? 'HIGH' : stock.volume > 100000 ? 'MED' : 'LOW';
                   return (

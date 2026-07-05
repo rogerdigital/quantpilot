@@ -114,13 +114,19 @@ export function StrategyDetailPage() {
       <div className={detailMetricsGrid}>
         <div className={detailMetricCard}>
           <div className={detailMetricLabel}>{locale === 'zh' ? '年化收益' : 'Annual Return'}</div>
-          <div className={`${detailMetricValue}${returnPct >= 0 ? ' text-up' : ' text-down'}`}>
+          <div
+            className={`${detailMetricValue}${
+              returnPct === undefined ? '' : returnPct >= 0 ? ' text-up' : ' text-down'
+            }`}
+          >
             {fmtPct(returnPct)}
           </div>
         </div>
         <div className={detailMetricCard}>
           <div className={detailMetricLabel}>{locale === 'zh' ? '最大回撤' : 'Max Drawdown'}</div>
-          <div className={`${detailMetricValue} text-down`}>{fmtPct(-Math.abs(maxDD))}</div>
+          <div className={`${detailMetricValue} text-down`}>
+            {maxDD === undefined ? '--' : fmtPct(-Math.abs(maxDD))}
+          </div>
         </div>
         <div className={detailMetricCard}>
           <div className={detailMetricLabel}>Sharpe</div>
