@@ -4,7 +4,6 @@ import {
   appendIncidentNote,
   approveExecutionPlan,
   bulkUpdateExecutionQueue,
-  bulkUpdateIncidentQueue,
   cancelExecutionPlan,
   compensateExecutionPlan,
   fetchIncidentDetail,
@@ -64,11 +63,6 @@ export function ExecutionPage() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [handoffBusyId, setHandoffBusyId] = useState('');
   const [handoffMessage, setHandoffMessage] = useState('');
-  const [planBusyAction, setPlanBusyAction] = useState('');
-  const [planMessage, setPlanMessage] = useState('');
-  const [incidentBusyAction, setIncidentBusyAction] = useState('');
-  const [incidentMessage, setIncidentMessage] = useState('');
-  const [incidentNoteDraft, setIncidentNoteDraft] = useState('');
   const [selectedIncidentId, setSelectedIncidentId] = useState('');
   const [selectedPlanIds, setSelectedPlanIds] = useState<string[]>([]);
   const [queueFocus, setQueueFocus] = useState<ExecutionQueueFocusKey>('all');
@@ -301,25 +295,6 @@ export function ExecutionPage() {
   function replaceSelection(planIds: string[]) {
     const nextIds = [...new Set(planIds.filter(Boolean))];
     setSelectedPlanIds(nextIds);
-  }
-
-  async function runBulkIncidentAction(payload: Record<string, unknown>, successMessage: string) {
-    if (!selectedIncidentIds.length) return;
-    setIncidentBusyAction('bulk-incident');
-    setIncidentMessage('');
-    try {
-      const result = await bulkUpdateIncidentQueue({
-        incidentIds: selectedIncidentIds,
-        actor: state.controlPlane.operator,
-        ...payload,
-      });
-      setIncidentMessage(`${successMessage} (${result.updatedIds.length})`);
-      setRefreshKey((current) => current + 1);
-    } catch (error) {
-      setIncidentMessage(error instanceof Error ? error.message : 'unknown error');
-    } finally {
-      setIncidentBusyAction('');
-    }
   }
 
   return (
