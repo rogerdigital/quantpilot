@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
-import { ApprovalDrawer } from './ApprovalDrawer.tsx';
+
 import type { BrokerOrder } from '@shared-types/trading.ts';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { ApprovalDrawer } from './ApprovalDrawer.tsx';
 
 const baseOrder: BrokerOrder = {
   clientOrderId: 'client-123',
@@ -17,14 +18,7 @@ function renderDrawer(overrides: Partial<BrokerOrder> = {}) {
   const onApprove = vi.fn();
   const onReject = vi.fn();
   const order = { ...baseOrder, ...overrides };
-  render(
-    <ApprovalDrawer
-      locale="en"
-      queue={[order]}
-      onApprove={onApprove}
-      onReject={onReject}
-    />
-  );
+  render(<ApprovalDrawer locale="en" queue={[order]} onApprove={onApprove} onReject={onReject} />);
   return { onApprove, onReject };
 }
 

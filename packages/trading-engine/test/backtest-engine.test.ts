@@ -25,10 +25,7 @@ describe('runBacktestEngine invariants', () => {
   it('cash never goes negative across the equity curve', () => {
     const result = runBacktestEngine(baseConfig);
     for (const point of result.equityCurve) {
-      assert.ok(
-        point.cash >= -0.01,
-        `cash ${point.cash} went negative on ${point.date}`
-      );
+      assert.ok(point.cash >= -0.01, `cash ${point.cash} went negative on ${point.date}`);
     }
   });
 

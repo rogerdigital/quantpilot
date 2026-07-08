@@ -159,9 +159,7 @@ describe('calcPortfolioVaR method consistency', () => {
   // Regression: CVaR was always computed via the historical method regardless
   // of the VaR method, so a parametric/monte_carlo result paired a VaR and CVaR
   // from different distributions.
-  const returns = [
-    -0.08, -0.06, -0.04, -0.03, -0.02, -0.01, 0, 0.01, 0.02, 0.04, 0.06, 0.08,
-  ];
+  const returns = [-0.08, -0.06, -0.04, -0.03, -0.02, -0.01, 0, 0.01, 0.02, 0.04, 0.06, 0.08];
 
   it('parametric CVaR >= parametric VaR', () => {
     const r = calcPortfolioVaR(returns, 'parametric');
