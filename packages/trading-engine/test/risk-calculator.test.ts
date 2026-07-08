@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { calcBeta, calcHHI } from '../src/risk/beta-calculator.ts';
-import { calcCVaR, calcHistoricalVaR } from '../src/risk/var-calculator.ts';
+import {
+  calcCVaR,
+  calcHistoricalVaR,
+  calcMonteCarloCVaR,
+  calcMonteCarloVaR,
+  calcParametricCVaR,
+  calcParametricVaR,
+  calcPortfolioVaR,
+} from '../src/risk/var-calculator.ts';
 
 describe('calcBeta', () => {
   it('returns 1 for insufficient data (< 2 points)', () => {
@@ -102,5 +110,73 @@ describe('calcCVaR', () => {
     const cvar = calcCVaR(returns, 0.95);
     assert.ok(cvar > 0);
     assert.ok(Number.isFinite(cvar));
+  });
+});
+
+describe('calcParametricCVaR', () => {
+  it('returns 0 for insufficient data', () => {
+    assert.equal(calcParametricCVaR([]), 0);
+    assert.equal(calcParametricCVaR([0.01]), 0);
+  });
+
+  it('CVaR >= parametric VaR (tail is worse than threshold)', () => {
+    const returns = [-0.08, -0.06, -0.04, -0.02, 0, 0.02, 0.04, 0.06, 0.08, 0.1];
+    const var95 = calcParametricVaR(returns, 0.95);
+    const cvar95 = calcParametricCVaR(returns, 0.95);
+    assert.ok(cvar95 >= var95, `CVaR ${cvar95} should be >= VaR ${var95}`);
+  });
+
+  it('produces a finite, positive loss for a normal-ish series', () => {
+    const returns = Array.from({ length: 50 }, () => (Math.random() - 0.5) * 0.04);
+    const cvar = calcParametricCVaR(returns, 0.99);
+    assert.ok(Number.isFinite(cvar));
+    assert.ok(cvar > 0);
+  });
+});
+
+describe('calcMonteCarloCVaR', () => {
+  it('returns 0 for insufficient data', () => {
+    assert.equal(calcMonteCarloCVaR([]), 0);
+    assert.equal(calcMonteCarloCVaR([0.01]), 0);
+  });
+
+  it('CVaR >= monte carlo VaR under the same seed', () => {
+    const returns = [-0.08, -0.06, -0.04, -0.02, 0, 0.02, 0.04, 0.06, 0.08, 0.1];
+    const var95 = calcMonteCarloVaR(returns, 0.95, 5000, 42);
+    const cvar95 = calcMonteCarloCVaR(returns, 0.95, 5000, 42);
+    assert.ok(cvar95 >= var95, `CVaR ${cvar95} should be >= VaR ${var95}`);
+  });
+
+  it('is deterministic for the same seed', () => {
+    const returns = [-0.05, -0.03, 0.01, 0.02, 0.04, -0.01, 0.03, -0.02];
+    const a = calcMonteCarloCVaR(returns, 0.95, 1000, 99);
+    const b = calcMonteCarloCVaR(returns, 0.95, 1000, 99);
+    assert.equal(a, b);
+  });
+});
+
+describe('calcPortfolioVaR method consistency', () => {
+  // Regression: CVaR was always computed via the historical method regardless
+  // of the VaR method, so a parametric/monte_carlo result paired a VaR and CVaR
+  // from different distributions.
+  const returns = [
+    -0.08, -0.06, -0.04, -0.03, -0.02, -0.01, 0, 0.01, 0.02, 0.04, 0.06, 0.08,
+  ];
+
+  it('parametric CVaR >= parametric VaR', () => {
+    const r = calcPortfolioVaR(returns, 'parametric');
+    assert.ok(r.cvar95 >= r.var95, `cvar95 ${r.cvar95} < var95 ${r.var95}`);
+    assert.ok(r.cvar99 >= r.var99, `cvar99 ${r.cvar99} < var99 ${r.var99}`);
+  });
+
+  it('monte_carlo CVaR >= monte_carlo VaR', () => {
+    const r = calcPortfolioVaR(returns, 'monte_carlo', 1, 5000);
+    assert.ok(r.cvar95 >= r.var95, `cvar95 ${r.cvar95} < var95 ${r.var95}`);
+    assert.ok(r.cvar99 >= r.var99, `cvar99 ${r.cvar99} < var99 ${r.var99}`);
+  });
+
+  it('historical CVaR >= historical VaR', () => {
+    const r = calcPortfolioVaR(returns, 'historical');
+    assert.ok(r.cvar95 >= r.var95);
   });
 });
