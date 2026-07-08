@@ -32,6 +32,7 @@ export default defineConfig({
     alias: {
       '@vanilla-extract/css': veMock,
     },
+    setupFiles: ['./src/test-setup.ts'],
     coverage: {
       provider: 'v8',
       reporter: ['text', 'lcov'],
