@@ -61,6 +61,72 @@ describe('runBacktestEngine invariants', () => {
     }
   });
 
+  it('uses a close only for the next-day signal and fills at the next open', () => {
+    const closes = [50, 50, 50, 50, 80, 100, 128];
+    const opens = [50, 50, 50, 50, 80, 100, 128];
+    const bars = closes.map((close, index) => ({
+      time: `2024-01-0${index + 1}`,
+      open: opens[index]!,
+      high: Math.max(opens[index]!, close),
+      low: Math.min(opens[index]!, close),
+      close,
+      volume: 10_000,
+    }));
+
+    const result = runBacktestEngine({
+      ...baseConfig,
+      startDate: '2024-01-01',
+      endDate: '2024-01-07',
+      universe: ['TEST'],
+      buyThreshold: 55,
+      sellThreshold: -1,
+      maxPositionWeight: 0.25,
+      slippagePct: 0,
+      commissionPct: 0,
+      externalBars: { TEST: bars },
+    });
+
+    assert.equal(
+      result.equityCurve[5]?.cash,
+      100_000,
+      'the spike close must not trade the same day'
+    );
+    assert.equal(
+      result.equityCurve[6]?.cash,
+      75_040,
+      'the first fill must use the next open of 128'
+    );
+    assert.equal(result.tradeCount, 1);
+  });
+
+  it('sizes same-day buys from a portfolio value that includes earlier fills', () => {
+    const bars = [1, 2, 3, 4, 5, 6].map((day) => ({
+      time: `2024-01-0${day}`,
+      open: 100,
+      high: day === 6 ? 120 : 100,
+      low: 100,
+      close: day === 6 ? 120 : 100,
+      volume: 10_000,
+    }));
+
+    const result = runBacktestEngine({
+      ...baseConfig,
+      startDate: '2024-01-01',
+      endDate: '2024-01-06',
+      universe: ['AAA', 'BBB'],
+      buyThreshold: 0,
+      sellThreshold: -1,
+      maxPositionWeight: 0.25,
+      slippagePct: 0,
+      commissionPct: 0,
+      externalBars: { AAA: bars, BBB: bars },
+    });
+
+    assert.equal(result.equityCurve[4]?.cash, 100_000, 'five closes are required before trading');
+    assert.equal(result.equityCurve[5]?.cash, 50_000, 'both symbols should receive a 25% target');
+    assert.equal(result.tradeCount, 2);
+  });
+
   it('uses the last close to value a holding when its current bar is missing', () => {
     const constantBar = (time: string, close: number) => ({
       time,
@@ -73,7 +139,7 @@ describe('runBacktestEngine invariants', () => {
     const result = runBacktestEngine({
       ...baseConfig,
       startDate: '2024-01-01',
-      endDate: '2024-01-07',
+      endDate: '2024-01-08',
       universe: ['AAPL', 'MSFT'],
       buyThreshold: 0,
       sellThreshold: -1,
@@ -87,17 +153,18 @@ describe('runBacktestEngine invariants', () => {
           constantBar('2024-01-03', 100),
           constantBar('2024-01-04', 100),
           constantBar('2024-01-05', 100),
-          constantBar('2024-01-07', 100),
+          constantBar('2024-01-06', 100),
+          constantBar('2024-01-08', 100),
         ],
-        MSFT: [constantBar('2024-01-06', 200)],
+        MSFT: [constantBar('2024-01-07', 200)],
       },
     });
 
     assert.equal(result.tradeCount, 1, 'the missing AAPL bar must not create another trade');
-    assert.equal(result.equityCurve[4]?.cash, 75_000, 'AAPL should be bought on its fifth bar');
+    assert.equal(result.equityCurve[5]?.cash, 75_000, 'AAPL should be bought after five closes');
     assert.equal(
+      result.equityCurve[6]?.cash,
       result.equityCurve[5]?.cash,
-      result.equityCurve[4]?.cash,
       'cash should not change on the date without an AAPL bar'
     );
     assert.equal(result.maxDrawdownPct, 0);

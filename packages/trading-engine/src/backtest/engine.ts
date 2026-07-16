@@ -22,6 +22,19 @@ type Holding = {
   avgCost: number;
 };
 
+function calculatePortfolioValue(
+  cash: number,
+  holdings: Map<string, Holding>,
+  prices: Map<string, number>
+): number {
+  let value = cash;
+  for (const [symbol, holding] of holdings) {
+    const price = prices.get(symbol);
+    if (price !== undefined) value += holding.qty * price;
+  }
+  return value;
+}
+
 /**
  * Inline scoring: mirrors scoreStock() logic without mutating external state.
  * Returns score (0-100) and signal ('BUY' | 'HOLD' | 'SELL').
@@ -52,7 +65,7 @@ type SymbolState = {
   symbol: string;
   drift: number;
   volatilityParam: number;
-  bars: Map<string, { open: number; high: number; low: number; close: number; volume: number }>;
+  bars: Map<string, OhlcvBar>;
   tradingDates: string[];
   history: number[];
 };
@@ -131,30 +144,23 @@ export function runBacktestEngine(config: BacktestConfig): BacktestResult {
   const lastCloseBySymbol: Map<string, number> = new Map();
 
   for (const date of allDates) {
-    // Update price histories
-    symbolStates.forEach((ss) => {
+    const currentBars = new Map<string, OhlcvBar>();
+    const openingPrices = new Map(lastCloseBySymbol);
+    for (const ss of symbolStates) {
       const bar = ss.bars.get(date);
       if (bar) {
-        ss.history.push(bar.close);
-        lastCloseBySymbol.set(ss.symbol, bar.close);
+        currentBars.set(ss.symbol, bar);
+        openingPrices.set(ss.symbol, bar.open);
       }
-    });
-
-    // Valuation prices use the last known close for symbols without a bar today.
-    const prices: Map<string, number> = new Map(lastCloseBySymbol);
-
-    // Calculate portfolio equity
-    let portfolioValue = cash;
-    for (const [sym, holding] of holdings) {
-      const price = prices.get(sym);
-      if (price) portfolioValue += holding.qty * price;
     }
 
-    // Score each symbol and generate orders
+    let portfolioValue = calculatePortfolioValue(cash, holdings, openingPrices);
+
+    // Score from prior closes and execute today's signal at today's open.
     for (const ss of symbolStates) {
       if (ss.history.length < 5) continue;
 
-      const bar = ss.bars.get(date);
+      const bar = currentBars.get(ss.symbol);
       if (!bar) continue;
 
       const { signal } = scoreFromHistory(
@@ -165,7 +171,7 @@ export function runBacktestEngine(config: BacktestConfig): BacktestResult {
         sellThreshold
       );
 
-      const currentPrice = bar.close;
+      const currentPrice = bar.open;
       const holding = holdings.get(ss.symbol);
       const currentPositionValue = holding ? holding.qty * currentPrice : 0;
       const currentWeight = portfolioValue > 0 ? currentPositionValue / portfolioValue : 0;
@@ -200,7 +206,6 @@ export function runBacktestEngine(config: BacktestConfig): BacktestResult {
             const cost = qty * execPrice + commission;
             if (cost <= cash) {
               cash -= cost;
-              portfolioValue -= cost;
               const existing = holdings.get(ss.symbol);
               if (existing) {
                 const totalQty = existing.qty + qty;
@@ -209,6 +214,7 @@ export function runBacktestEngine(config: BacktestConfig): BacktestResult {
               } else {
                 holdings.set(ss.symbol, { qty, avgCost: execPrice });
               }
+              portfolioValue = calculatePortfolioValue(cash, holdings, openingPrices);
               trades.push({ date, symbol: ss.symbol, side: 'buy', qty, price: execPrice, pnl: 0 });
             }
           }
@@ -232,6 +238,7 @@ export function runBacktestEngine(config: BacktestConfig): BacktestResult {
           cash += proceeds;
           holding.qty -= sellQty;
           if (holding.qty <= 0) holdings.delete(ss.symbol);
+          portfolioValue = calculatePortfolioValue(cash, holdings, openingPrices);
           trades.push({
             date,
             symbol: ss.symbol,
@@ -244,12 +251,16 @@ export function runBacktestEngine(config: BacktestConfig): BacktestResult {
       }
     }
 
-    // Recompute equity after trades
-    let equity = cash;
-    for (const [sym, holding] of holdings) {
-      const price = prices.get(sym) ?? 0;
-      equity += holding.qty * price;
+    // Today's closes become available only after all today's trades.
+    for (const ss of symbolStates) {
+      const bar = currentBars.get(ss.symbol);
+      if (bar) {
+        ss.history.push(bar.close);
+        lastCloseBySymbol.set(ss.symbol, bar.close);
+      }
     }
+
+    const equity = calculatePortfolioValue(cash, holdings, lastCloseBySymbol);
     equityCurve.push({ date, equity, cash });
   }
 
