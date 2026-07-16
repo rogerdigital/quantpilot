@@ -212,6 +212,166 @@ test('keeps Alpaca market-data routes available', async () => {
   assert.equal(upstreamCalls, 1);
 });
 
+function alpacaAcceptedOrder(clientOrderId: string, symbol: string) {
+  return {
+    id: `alpaca-${symbol}`,
+    client_order_id: clientOrderId,
+    side: 'buy',
+    symbol,
+    qty: '1',
+    filled_qty: '0',
+    filled_avg_price: '0',
+    status: 'accepted',
+    submitted_at: '2026-07-17T00:00:00.000Z',
+    updated_at: '2026-07-17T00:00:00.000Z',
+  };
+}
+
+test('returns partial Alpaca batch results and continues after a network failure', async () => {
+  const submittedBodies: Record<string, unknown>[] = [];
+  globalThis.fetch = async (_input, init) => {
+    const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    submittedBodies.push(body);
+    if (submittedBodies.length === 2) {
+      throw new Error('network secret=test-secret');
+    }
+    return Response.json(alpacaAcceptedOrder(String(body.client_order_id), String(body.symbol)));
+  };
+  const handler = alpacaHandler();
+
+  const response = await invokeGatewayRoute(handler, {
+    method: 'POST',
+    path: '/api/v1/broker/orders',
+    body: {
+      orders: [
+        { account: 'paper-main', symbol: 'AAPL', qty: 1, side: 'BUY' },
+        { account: 'paper-main', symbol: 'TSLA', qty: 2, side: 'SELL' },
+        { account: 'paper-main', symbol: 'MSFT', qty: 3, side: 'BUY' },
+      ],
+    },
+  });
+
+  assert.equal(response.statusCode, 207);
+  assert.equal(submittedBodies.length, 3);
+  assert.deepEqual(
+    (response.json.orders as { symbol: string }[]).map((order) => order.symbol),
+    ['AAPL', 'MSFT']
+  );
+  assert.deepEqual(response.json.rejectedOrders, [
+    {
+      clientOrderId: submittedBodies[1].client_order_id,
+      side: 'SELL',
+      symbol: 'TSLA',
+      qty: 2,
+      price: 0,
+      status: 'rejected',
+      source: 'alpaca',
+      tag: 'alpaca submit error: upstream unavailable',
+    },
+  ]);
+  assert.equal(JSON.stringify(response.json).includes('network secret'), false);
+  assert.equal(JSON.stringify(response.json).includes('test-secret'), false);
+});
+
+test('returns a complete rejection result when every Alpaca order fails before acknowledgement', async () => {
+  const submittedBodies: Record<string, unknown>[] = [];
+  globalThis.fetch = async (_input, init) => {
+    submittedBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+    throw new Error('socket closed with test-secret');
+  };
+  const handler = alpacaHandler();
+
+  const response = await invokeGatewayRoute(handler, {
+    method: 'POST',
+    path: '/api/v1/broker/orders',
+    body: {
+      orders: [
+        { symbol: 'AAPL', qty: 1, side: 'BUY' },
+        { symbol: 'TSLA', qty: 2, side: 'SELL', clientOrderId: 'caller-tsla-2' },
+      ],
+    },
+  });
+
+  assert.equal(response.statusCode, 502);
+  assert.equal(submittedBodies.length, 2);
+  assert.deepEqual(response.json.orders, []);
+  assert.equal((response.json.rejectedOrders as unknown[]).length, 2);
+  assert.equal(
+    (response.json.rejectedOrders as { clientOrderId: string }[])[1].clientOrderId,
+    'caller-tsla-2'
+  );
+  assert.equal(JSON.stringify(response.json).includes('test-secret'), false);
+});
+
+test('isolates an Alpaca non-2xx rejection and preserves later accepted orders', async () => {
+  const submittedBodies: Record<string, unknown>[] = [];
+  globalThis.fetch = async (_input, init) => {
+    const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    submittedBodies.push(body);
+    if (submittedBodies.length === 1) {
+      return Response.json({ message: 'broker detail must stay private' }, { status: 422 });
+    }
+    return Response.json(alpacaAcceptedOrder(String(body.client_order_id), String(body.symbol)));
+  };
+  const handler = alpacaHandler();
+
+  const response = await invokeGatewayRoute(handler, {
+    method: 'POST',
+    path: '/api/v1/broker/orders',
+    body: {
+      orders: [
+        { symbol: 'AAPL', qty: 1, side: 'BUY', clientOrderId: 'caller-aapl-1' },
+        { symbol: 'MSFT', qty: 1, side: 'BUY' },
+      ],
+    },
+  });
+
+  assert.equal(response.statusCode, 207);
+  assert.equal(submittedBodies.length, 2);
+  assert.equal((response.json.orders as unknown[]).length, 1);
+  assert.equal(
+    (response.json.rejectedOrders as { tag: string }[])[0].tag,
+    'alpaca submit error: HTTP 422'
+  );
+  assert.equal(JSON.stringify(response.json).includes('broker detail'), false);
+});
+
+test('uses retry-stable bounded Alpaca client order ids and preserves caller ids', async () => {
+  const submittedIds: string[] = [];
+  globalThis.fetch = async (_input, init) => {
+    const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    submittedIds.push(String(body.client_order_id));
+    return Response.json(alpacaAcceptedOrder(String(body.client_order_id), String(body.symbol)));
+  };
+  const handler = alpacaHandler();
+  const orders = [
+    {
+      account: '主账户 with spaces and an excessively long label',
+      symbol: '深证-AAPL/$LONG-SYMBOL',
+      qty: 1.25,
+      side: 'BUY',
+    },
+    { account: 'paper-main', symbol: 'MSFT', qty: 2, side: 'SELL' },
+    { symbol: 'NVDA', qty: 3, side: 'BUY', clientOrderId: 'caller-provided-id' },
+  ];
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const response = await invokeGatewayRoute(handler, {
+      method: 'POST',
+      path: '/api/v1/broker/orders',
+      body: { orders },
+    });
+    assert.equal(response.statusCode, 200);
+  }
+
+  assert.deepEqual(submittedIds.slice(0, 3), submittedIds.slice(3));
+  assert.equal(submittedIds[2], 'caller-provided-id');
+  for (const id of submittedIds) {
+    assert.match(id, /^[\x20-\x7E]+$/);
+    assert.ok(id.length <= 48, id);
+  }
+});
+
 test('requires execution approval permission for unified submit and cancel', async () => {
   process.env.JWT_SECRET = 'execution-safety-test-secret';
   const token = await signToken({ userId: 'read-only-user', permissions: ['dashboard:read'] });

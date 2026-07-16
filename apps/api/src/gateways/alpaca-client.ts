@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { GatewayConfig } from './alpaca-config.js';
 
@@ -245,6 +246,37 @@ function normalizeRejectedOrder(order: Record<string, unknown>, reason: string) 
   };
 }
 
+function sanitizeClientOrderIdSegment(value: unknown, fallback: string) {
+  const sanitized = String(value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 10);
+  return sanitized || fallback;
+}
+
+function deriveClientOrderId(order: Record<string, unknown>, index: number) {
+  const account = String(order.account || 'live')
+    .trim()
+    .toLowerCase();
+  const symbol = String(order.symbol || '')
+    .trim()
+    .toUpperCase();
+  const side = String(order.side || '')
+    .trim()
+    .toLowerCase();
+  const qtyNumber = Number(order.qty);
+  const qty = Number.isFinite(qtyNumber) ? String(qtyNumber) : String(order.qty ?? '').trim();
+  const hash = createHash('sha256')
+    .update(JSON.stringify([account, symbol, side, qty, index]))
+    .digest('hex')
+    .slice(0, 16);
+  const accountSegment = sanitizeClientOrderIdSegment(account, 'live');
+  const symbolSegment = sanitizeClientOrderIdSegment(symbol, 'order');
+  return `qp-${accountSegment}-${symbolSegment}-${hash}`;
+}
+
 function normalizeAlpacaPosition(position: {
   symbol: string;
   qty: string;
@@ -395,31 +427,40 @@ export async function handleSubmitOrders(
   const rejectedOrders: unknown[] = [];
   for (const [index, order] of orders.entries()) {
     const o = order as Record<string, unknown>;
-    const response = await fetch(`${config.alpacaTradingBase}/v2/orders`, {
-      method: 'POST',
-      headers: alpacaHeaders(config, true),
-      body: JSON.stringify({
-        symbol: o.symbol,
-        qty: String(o.qty),
-        side: String(o.side || '').toLowerCase(),
-        type: 'market',
-        time_in_force: 'day',
-        client_order_id:
-          o.clientOrderId || `qs-${o.account || 'live'}-${o.symbol}-${Date.now()}-${index}`,
-      }),
-    });
-    if (!response.ok) {
+    const clientOrderId =
+      typeof o.clientOrderId === 'string' ? o.clientOrderId : deriveClientOrderId(o, index);
+    const rejectedOrder = { ...o, clientOrderId };
+    try {
+      const response = await fetch(`${config.alpacaTradingBase}/v2/orders`, {
+        method: 'POST',
+        headers: alpacaHeaders(config, true),
+        body: JSON.stringify({
+          symbol: o.symbol,
+          qty: String(o.qty),
+          side: String(o.side || '').toLowerCase(),
+          type: 'market',
+          time_in_force: 'day',
+          client_order_id: clientOrderId,
+        }),
+      });
+      if (!response.ok) {
+        rejectedOrders.push(
+          normalizeRejectedOrder(rejectedOrder, `alpaca submit error: HTTP ${response.status}`)
+        );
+        continue;
+      }
+      results.push(normalizeAlpacaOrder((await response.json()) as AlpacaOrder));
+    } catch {
       rejectedOrders.push(
-        normalizeRejectedOrder(o, `alpaca submit error: HTTP ${response.status}`)
+        normalizeRejectedOrder(rejectedOrder, 'alpaca submit error: upstream unavailable')
       );
-      continue;
     }
-    results.push(normalizeAlpacaOrder((await response.json()) as AlpacaOrder));
   }
   const message = rejectedOrders.length
     ? `gateway submitted ${results.length} orders, rejected ${rejectedOrders.length}`
     : `gateway submitted ${results.length} orders`;
-  writeJson(res, 200, { message, orders: results, rejectedOrders });
+  const statusCode = rejectedOrders.length === 0 ? 200 : results.length === 0 ? 502 : 207;
+  writeJson(res, statusCode, { message, orders: results, rejectedOrders });
 }
 
 export async function handleBrokerState(config: GatewayConfig, res: ServerResponse) {
