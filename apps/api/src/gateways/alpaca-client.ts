@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { GatewayConfig } from './alpaca-config.js';
 
@@ -246,35 +245,28 @@ function normalizeRejectedOrder(order: Record<string, unknown>, reason: string) 
   };
 }
 
-function sanitizeClientOrderIdSegment(value: unknown, fallback: string) {
-  const sanitized = String(value ?? '')
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 10);
-  return sanitized || fallback;
+function isValidClientOrderId(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-Za-z0-9_-]{1,48}$/.test(value);
 }
 
-function deriveClientOrderId(order: Record<string, unknown>, index: number) {
-  const account = String(order.account || 'live')
-    .trim()
-    .toLowerCase();
-  const symbol = String(order.symbol || '')
-    .trim()
-    .toUpperCase();
-  const side = String(order.side || '')
-    .trim()
-    .toLowerCase();
-  const qtyNumber = Number(order.qty);
-  const qty = Number.isFinite(qtyNumber) ? String(qtyNumber) : String(order.qty ?? '').trim();
-  const hash = createHash('sha256')
-    .update(JSON.stringify([account, symbol, side, qty, index]))
-    .digest('hex')
-    .slice(0, 16);
-  const accountSegment = sanitizeClientOrderIdSegment(account, 'live');
-  const symbolSegment = sanitizeClientOrderIdSegment(symbol, 'order');
-  return `qp-${accountSegment}-${symbolSegment}-${hash}`;
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function isValidAlpacaOrder(value: unknown): value is AlpacaOrder {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const order = value as Record<string, unknown>;
+  return (
+    isNonEmptyString(order.id) &&
+    isNonEmptyString(order.client_order_id) &&
+    isNonEmptyString(order.symbol) &&
+    typeof order.side === 'string' &&
+    ['buy', 'sell'].includes(order.side.toLowerCase()) &&
+    typeof order.qty === 'string' &&
+    Number.isFinite(Number(order.qty)) &&
+    Number(order.qty) > 0 &&
+    isNonEmptyString(order.status)
+  );
 }
 
 function normalizeAlpacaPosition(position: {
@@ -425,13 +417,18 @@ export async function handleSubmitOrders(
   const orders = Array.isArray(body?.orders) ? body.orders : [];
   const results: unknown[] = [];
   const rejectedOrders: unknown[] = [];
-  for (const [index, order] of orders.entries()) {
+  let upstreamRejectionCount = 0;
+  for (const order of orders) {
     const o = order as Record<string, unknown>;
-    const clientOrderId =
-      typeof o.clientOrderId === 'string' ? o.clientOrderId : deriveClientOrderId(o, index);
+    if (!isValidClientOrderId(o.clientOrderId)) {
+      rejectedOrders.push(normalizeRejectedOrder(o, 'invalid client order id'));
+      continue;
+    }
+    const clientOrderId = o.clientOrderId;
     const rejectedOrder = { ...o, clientOrderId };
+    let response: Response;
     try {
-      const response = await fetch(`${config.alpacaTradingBase}/v2/orders`, {
+      response = await fetch(`${config.alpacaTradingBase}/v2/orders`, {
         method: 'POST',
         headers: alpacaHeaders(config, true),
         body: JSON.stringify({
@@ -443,23 +440,39 @@ export async function handleSubmitOrders(
           client_order_id: clientOrderId,
         }),
       });
-      if (!response.ok) {
-        rejectedOrders.push(
-          normalizeRejectedOrder(rejectedOrder, `alpaca submit error: HTTP ${response.status}`)
-        );
-        continue;
-      }
-      results.push(normalizeAlpacaOrder((await response.json()) as AlpacaOrder));
     } catch {
+      upstreamRejectionCount += 1;
       rejectedOrders.push(
         normalizeRejectedOrder(rejectedOrder, 'alpaca submit error: upstream unavailable')
       );
+      continue;
     }
+    if (!response.ok) {
+      upstreamRejectionCount += 1;
+      rejectedOrders.push(
+        normalizeRejectedOrder(rejectedOrder, `alpaca submit error: HTTP ${response.status}`)
+      );
+      continue;
+    }
+    const payload = await response.json().catch(() => null);
+    if (!isValidAlpacaOrder(payload)) {
+      upstreamRejectionCount += 1;
+      rejectedOrders.push(normalizeRejectedOrder(rejectedOrder, 'invalid upstream response'));
+      continue;
+    }
+    results.push(normalizeAlpacaOrder(payload));
   }
   const message = rejectedOrders.length
     ? `gateway submitted ${results.length} orders, rejected ${rejectedOrders.length}`
     : `gateway submitted ${results.length} orders`;
-  const statusCode = rejectedOrders.length === 0 ? 200 : results.length === 0 ? 502 : 207;
+  const statusCode =
+    rejectedOrders.length === 0
+      ? 200
+      : results.length > 0
+        ? 207
+        : upstreamRejectionCount > 0
+          ? 502
+          : 400;
   writeJson(res, statusCode, { message, orders: results, rejectedOrders });
 }
 

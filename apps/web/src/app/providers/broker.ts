@@ -8,6 +8,39 @@ import { API_PREFIX, fetchJson, jsonHeaders } from '../api/http.ts';
 
 const BROWSER_BROKER_BASE = `${API_PREFIX}/broker`;
 
+interface BrokerBatchPayload {
+  message?: string;
+  orders: unknown[];
+  rejectedOrders: BrokerOrder[];
+}
+
+async function submitRemoteBrokerBatch(orders: BrokerOrder[]) {
+  const response = await fetch(`${BROWSER_BROKER_BASE}/orders`, {
+    method: 'POST',
+    headers: jsonHeaders(),
+    body: JSON.stringify({
+      timestamp: new Date().toISOString(),
+      orders,
+    }),
+  });
+  const rawPayload = await response.json().catch(() => null);
+  if (!rawPayload || typeof rawPayload !== 'object' || Array.isArray(rawPayload)) {
+    throw new Error(`Broker batch submission failed with HTTP ${response.status}.`);
+  }
+  const payload = rawPayload as Partial<BrokerBatchPayload>;
+  if (![200, 207, 400, 502].includes(response.status)) {
+    throw new Error(
+      payload.message || `Broker batch submission failed with HTTP ${response.status}.`
+    );
+  }
+  return {
+    connected: response.status === 200 || response.status === 207,
+    message: payload.message,
+    orders: Array.isArray(payload.orders) ? payload.orders : [],
+    rejectedOrders: Array.isArray(payload.rejectedOrders) ? payload.rejectedOrders : [],
+  };
+}
+
 function simulatedBroker(): BrokerProvider {
   return {
     id: 'simulated',
@@ -54,23 +87,12 @@ function customHttpBroker(): BrokerProvider {
       rejectedOrders?: BrokerOrder[];
     }> {
       try {
-        const payload = await fetchJson<{
-          message?: string;
-          orders?: BrokerOrder[];
-          rejectedOrders?: BrokerOrder[];
-        }>(`${baseUrl}/orders`, {
-          method: 'POST',
-          headers: jsonHeaders(),
-          body: JSON.stringify({
-            timestamp: new Date().toISOString(),
-            orders,
-          }),
-        });
+        const payload = await submitRemoteBrokerBatch(orders);
         return {
-          connected: true,
+          connected: payload.connected,
           message: payload?.message || `Broker gateway synced ${orders.length} orders.`,
-          orders: Array.isArray(payload?.orders) ? payload.orders : [],
-          rejectedOrders: Array.isArray(payload?.rejectedOrders) ? payload.rejectedOrders : [],
+          orders: payload.orders as BrokerOrder[],
+          rejectedOrders: payload.rejectedOrders,
         };
       } catch (error) {
         return {
@@ -177,23 +199,13 @@ function alpacaBroker(config: RuntimeConfig): BrokerProvider {
         };
       }
       try {
-        const payload = await fetchJson<{
-          message?: string;
-          orders?: unknown[];
-          rejectedOrders?: BrokerOrder[];
-        }>(`${baseUrl}/orders`, {
-          method: 'POST',
-          headers: jsonHeaders(),
-          body: JSON.stringify({ orders }),
-        });
-        const results = Array.isArray(payload?.orders)
-          ? payload.orders.map(normalizeAlpacaOrder)
-          : [];
+        const payload = await submitRemoteBrokerBatch(orders);
+        const results = payload.orders.map(normalizeAlpacaOrder);
         return {
-          connected: true,
+          connected: payload.connected,
           message: payload?.message || `Alpaca accepted ${results.length} orders.`,
           orders: results,
-          rejectedOrders: Array.isArray(payload?.rejectedOrders) ? payload.rejectedOrders : [],
+          rejectedOrders: payload.rejectedOrders,
         };
       } catch (error) {
         return {

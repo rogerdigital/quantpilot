@@ -244,9 +244,27 @@ test('returns partial Alpaca batch results and continues after a network failure
     path: '/api/v1/broker/orders',
     body: {
       orders: [
-        { account: 'paper-main', symbol: 'AAPL', qty: 1, side: 'BUY' },
-        { account: 'paper-main', symbol: 'TSLA', qty: 2, side: 'SELL' },
-        { account: 'paper-main', symbol: 'MSFT', qty: 3, side: 'BUY' },
+        {
+          account: 'paper-main',
+          symbol: 'AAPL',
+          qty: 1,
+          side: 'BUY',
+          clientOrderId: 'network-aapl-1',
+        },
+        {
+          account: 'paper-main',
+          symbol: 'TSLA',
+          qty: 2,
+          side: 'SELL',
+          clientOrderId: 'network-tsla-2',
+        },
+        {
+          account: 'paper-main',
+          symbol: 'MSFT',
+          qty: 3,
+          side: 'BUY',
+          clientOrderId: 'network-msft-3',
+        },
       ],
     },
   });
@@ -286,7 +304,7 @@ test('returns a complete rejection result when every Alpaca order fails before a
     path: '/api/v1/broker/orders',
     body: {
       orders: [
-        { symbol: 'AAPL', qty: 1, side: 'BUY' },
+        { symbol: 'AAPL', qty: 1, side: 'BUY', clientOrderId: 'network-aapl-1' },
         { symbol: 'TSLA', qty: 2, side: 'SELL', clientOrderId: 'caller-tsla-2' },
       ],
     },
@@ -321,7 +339,7 @@ test('isolates an Alpaca non-2xx rejection and preserves later accepted orders',
     body: {
       orders: [
         { symbol: 'AAPL', qty: 1, side: 'BUY', clientOrderId: 'caller-aapl-1' },
-        { symbol: 'MSFT', qty: 1, side: 'BUY' },
+        { symbol: 'MSFT', qty: 1, side: 'BUY', clientOrderId: 'caller-msft-2' },
       ],
     },
   });
@@ -336,7 +354,51 @@ test('isolates an Alpaca non-2xx rejection and preserves later accepted orders',
   assert.equal(JSON.stringify(response.json).includes('broker detail'), false);
 });
 
-test('uses retry-stable bounded Alpaca client order ids and preserves caller ids', async () => {
+test('rejects missing, non-ASCII, and oversized client order ids before Alpaca submission', async () => {
+  let upstreamCalls = 0;
+  globalThis.fetch = async () => {
+    upstreamCalls += 1;
+    return Response.json(alpacaAcceptedOrder('unexpected', 'AAPL'));
+  };
+  const handler = alpacaHandler();
+
+  const response = await invokeGatewayRoute(handler, {
+    method: 'POST',
+    path: '/api/v1/broker/orders',
+    body: {
+      orders: [
+        { symbol: 'AAPL', qty: 1, side: 'BUY' },
+        { symbol: 'AAPL', qty: 1, side: 'BUY', clientOrderId: 'bad id/密钥' },
+        { symbol: 'AAPL', qty: 1, side: 'BUY', clientOrderId: 'a'.repeat(49) },
+      ],
+    },
+  });
+
+  assert.equal(response.statusCode, 400);
+  assert.equal(upstreamCalls, 0);
+  assert.deepEqual(response.json.orders, []);
+  assert.equal((response.json.rejectedOrders as unknown[]).length, 3);
+  for (const rejection of response.json.rejectedOrders as { tag: string }[]) {
+    assert.equal(rejection.tag, 'invalid client order id');
+  }
+
+  const mixedResponse = await invokeGatewayRoute(handler, {
+    method: 'POST',
+    path: '/api/v1/broker/orders',
+    body: {
+      orders: [
+        { symbol: 'MSFT', qty: 1, side: 'BUY', clientOrderId: 'valid-msft-1' },
+        { symbol: 'AAPL', qty: 1, side: 'BUY' },
+      ],
+    },
+  });
+  assert.equal(mixedResponse.statusCode, 207);
+  assert.equal(upstreamCalls, 1);
+  assert.equal((mixedResponse.json.orders as unknown[]).length, 1);
+  assert.equal((mixedResponse.json.rejectedOrders as unknown[]).length, 1);
+});
+
+test('preserves retry ids and distinguishes identical orders with caller-owned ids', async () => {
   const submittedIds: string[] = [];
   globalThis.fetch = async (_input, init) => {
     const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
@@ -344,31 +406,69 @@ test('uses retry-stable bounded Alpaca client order ids and preserves caller ids
     return Response.json(alpacaAcceptedOrder(String(body.client_order_id), String(body.symbol)));
   };
   const handler = alpacaHandler();
-  const orders = [
-    {
-      account: '主账户 with spaces and an excessively long label',
-      symbol: '深证-AAPL/$LONG-SYMBOL',
-      qty: 1.25,
-      side: 'BUY',
-    },
-    { account: 'paper-main', symbol: 'MSFT', qty: 2, side: 'SELL' },
-    { symbol: 'NVDA', qty: 3, side: 'BUY', clientOrderId: 'caller-provided-id' },
+  const identicalOrders = [
+    { symbol: 'NVDA', qty: 3, side: 'BUY', clientOrderId: 'caller-order-a' },
+    { symbol: 'NVDA', qty: 3, side: 'BUY', clientOrderId: 'caller-order-b' },
   ];
 
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  const firstResponse = await invokeGatewayRoute(handler, {
+    method: 'POST',
+    path: '/api/v1/broker/orders',
+    body: { orders: identicalOrders },
+  });
+  const retryResponse = await invokeGatewayRoute(handler, {
+    method: 'POST',
+    path: '/api/v1/broker/orders',
+    body: { orders: [identicalOrders[0]] },
+  });
+
+  assert.equal(firstResponse.statusCode, 200);
+  assert.equal(retryResponse.statusCode, 200);
+  assert.deepEqual(submittedIds, ['caller-order-a', 'caller-order-b', 'caller-order-a']);
+});
+
+test('rejects invalid Alpaca 2xx payloads and continues the batch', async () => {
+  const invalidResponses = [
+    () => Response.json({ secret: 'raw-upstream-secret' }),
+    () => Response.json([]),
+    () => Response.json({ ...alpacaAcceptedOrder('schema-aapl-1', 'AAPL'), id: ' ' }),
+    () => new Response('', { status: 200 }),
+    () =>
+      new Response('{', {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+  ];
+
+  for (const createInvalidResponse of invalidResponses) {
+    const submittedIds: string[] = [];
+    globalThis.fetch = async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      submittedIds.push(String(body.client_order_id));
+      if (submittedIds.length === 1) return createInvalidResponse();
+      return Response.json(alpacaAcceptedOrder(String(body.client_order_id), String(body.symbol)));
+    };
+    const handler = alpacaHandler();
+
     const response = await invokeGatewayRoute(handler, {
       method: 'POST',
       path: '/api/v1/broker/orders',
-      body: { orders },
+      body: {
+        orders: [
+          { symbol: 'AAPL', qty: 1, side: 'BUY', clientOrderId: 'schema-aapl-1' },
+          { symbol: 'MSFT', qty: 1, side: 'BUY', clientOrderId: 'schema-msft-2' },
+        ],
+      },
     });
-    assert.equal(response.statusCode, 200);
-  }
 
-  assert.deepEqual(submittedIds.slice(0, 3), submittedIds.slice(3));
-  assert.equal(submittedIds[2], 'caller-provided-id');
-  for (const id of submittedIds) {
-    assert.match(id, /^[\x20-\x7E]+$/);
-    assert.ok(id.length <= 48, id);
+    assert.equal(response.statusCode, 207);
+    assert.deepEqual(submittedIds, ['schema-aapl-1', 'schema-msft-2']);
+    assert.equal((response.json.orders as { symbol: string }[])[0].symbol, 'MSFT');
+    assert.equal(
+      (response.json.rejectedOrders as { tag: string }[])[0].tag,
+      'invalid upstream response'
+    );
+    assert.equal(JSON.stringify(response.json).includes('raw-upstream-secret'), false);
   }
 });
 

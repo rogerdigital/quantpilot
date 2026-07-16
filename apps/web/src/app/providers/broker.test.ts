@@ -62,4 +62,80 @@ describe('remote broker providers', () => {
       expect.objectContaining({ method: 'DELETE' })
     );
   });
+
+  it.each([
+    ['custom-http', 400],
+    ['custom-http', 502],
+    ['alpaca', 400],
+    ['alpaca', 502],
+  ] as const)('preserves %s structured batch rejections from HTTP %s', async (brokerProvider, status) => {
+    const rejectedOrder: BrokerOrder = {
+      ...order,
+      clientOrderId: 'rejected-order-1',
+      status: 'rejected',
+      tag: 'invalid client order id',
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              message: 'No remote orders were accepted.',
+              orders: [],
+              rejectedOrders: [rejectedOrder],
+            }),
+            {
+              status,
+              headers: { 'Content-Type': 'application/json' },
+            }
+          )
+      )
+    );
+    const provider = createBrokerProvider(createConfig(brokerProvider));
+
+    const result = await provider.submitOrders({ orders: [order] });
+
+    expect(result).toEqual({
+      connected: false,
+      message: 'No remote orders were accepted.',
+      orders: [],
+      rejectedOrders: [rejectedOrder],
+    });
+  });
+
+  it.each([
+    'custom-http',
+    'alpaca',
+  ] as const)('keeps %s connected while preserving HTTP 207 rejections', async (brokerProvider) => {
+    const rejectedOrder: BrokerOrder = {
+      ...order,
+      clientOrderId: 'rejected-order-1',
+      status: 'rejected',
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              message: 'Partial broker batch result.',
+              orders: [],
+              rejectedOrders: [rejectedOrder],
+            }),
+            {
+              status: 207,
+              headers: { 'Content-Type': 'application/json' },
+            }
+          )
+      )
+    );
+    const provider = createBrokerProvider(createConfig(brokerProvider));
+
+    const result = await provider.submitOrders({ orders: [order] });
+
+    expect(result.connected).toBe(true);
+    expect(result.message).toBe('Partial broker batch result.');
+    expect(result.rejectedOrders).toEqual([rejectedOrder]);
+  });
 });
