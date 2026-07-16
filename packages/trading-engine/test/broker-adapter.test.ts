@@ -54,6 +54,65 @@ test('simulated broker adapter: fetch account reflects trades', async () => {
   assert.equal(after.cash, 999_000);
 });
 
+test('simulated broker adapter: rejects sells larger than the simulated position', async () => {
+  const adapter = createSimulatedBrokerAdapter({ seed: 25 });
+  await adapter.submitOrder({
+    clientOrderId: 'oversell-buy-1',
+    symbol: 'AAPL',
+    side: 'BUY',
+    qty: 1,
+    price: 100,
+    orderType: 'limit',
+    timeInForce: 'day',
+  });
+  const accountBeforeSell = await adapter.fetchAccount();
+  const positionsBeforeSell = await adapter.fetchPositions();
+
+  const result = await adapter.submitOrder({
+    clientOrderId: 'oversell-sell-1',
+    symbol: 'AAPL',
+    side: 'SELL',
+    qty: 10,
+    price: 100,
+    orderType: 'limit',
+    timeInForce: 'day',
+  });
+
+  assert.equal(result.status, 'rejected');
+  assert.equal(result.filledQty, 0);
+  assert.equal(result.rejectReason, 'Insufficient simulated position.');
+  assert.deepEqual(await adapter.fetchAccount(), accountBeforeSell);
+  assert.deepEqual(await adapter.fetchPositions(), positionsBeforeSell);
+  assert.deepEqual(await adapter.fetchOrderStatus('oversell-sell-1'), result);
+});
+
+test('simulated broker adapter: allows selling the full simulated position', async () => {
+  const adapter = createSimulatedBrokerAdapter({ seed: 27 });
+  await adapter.submitOrder({
+    clientOrderId: 'full-sell-buy-1',
+    symbol: 'AAPL',
+    side: 'BUY',
+    qty: 1,
+    price: 100,
+    orderType: 'limit',
+    timeInForce: 'day',
+  });
+
+  const result = await adapter.submitOrder({
+    clientOrderId: 'full-sell-1',
+    symbol: 'AAPL',
+    side: 'SELL',
+    qty: 1,
+    price: 100,
+    orderType: 'limit',
+    timeInForce: 'day',
+  });
+
+  assert.equal(result.status, 'filled');
+  assert.equal(result.filledQty, 1);
+  assert.deepEqual(await adapter.fetchPositions(), []);
+});
+
 test('simulated broker adapter: cancel open order', async () => {
   const adapter = createSimulatedBrokerAdapter({ seed: 30 });
   await adapter.submitOrder({
