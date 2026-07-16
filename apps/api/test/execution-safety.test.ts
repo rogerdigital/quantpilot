@@ -329,3 +329,36 @@ test('active kill switch blocks terminal submit and unified broker mutations', a
     });
   }
 });
+
+test('terminal orders reject invalid numeric inputs before appending a handoff', async () => {
+  const handler = alpacaHandler();
+  const beforeHandoffs = listExecutionHandoffs().handoffs.length;
+  const requests = [
+    { body: { symbol: 'AAPL', side: 'buy', orderType: 'market', qty: '1' } },
+    { body: { symbol: 'AAPL', side: 'buy', orderType: 'market', qty: null } },
+    { body: { symbol: 'AAPL', side: 'buy', orderType: 'market', qty: 'NaN' } },
+    { body: { symbol: 'AAPL', side: 'buy', orderType: 'market', qty: 0 } },
+    { body: { symbol: 'AAPL', side: 'buy', orderType: 'market', qty: -1 } },
+    { rawBody: '{"symbol":"AAPL","side":"buy","orderType":"market","qty":1e999}' },
+    { body: { symbol: 'AAPL', side: 'buy', orderType: 'market', qty: 1, price: '10' } },
+    { body: { symbol: 'AAPL', side: 'buy', orderType: 'market', qty: 1, price: null } },
+    { body: { symbol: 'AAPL', side: 'buy', orderType: 'market', qty: 1, price: 0 } },
+    { body: { symbol: 'AAPL', side: 'buy', orderType: 'market', qty: 1, price: -1 } },
+    { body: { symbol: 'AAPL', side: 'buy', orderType: 'limit', qty: 1 } },
+    { body: { symbol: 'AAPL', side: 'buy', orderType: 'limit', qty: 1, price: 'NaN' } },
+    {
+      rawBody: '{"symbol":"AAPL","side":"buy","orderType":"limit","qty":1,"price":1e999}',
+    },
+  ];
+
+  for (const request of requests) {
+    const response = await invokeGatewayRoute(handler, {
+      method: 'POST',
+      path: '/api/v1/trading/orders',
+      ...request,
+    });
+    assert.equal(response.statusCode, 400, JSON.stringify(request));
+  }
+
+  assert.equal(listExecutionHandoffs().handoffs.length, beforeHandoffs);
+});

@@ -482,7 +482,15 @@ export function assessExecutionCandidate(candidate: AnyRecord) {
     };
   }
 
-  const notional = Number(candidate.capital || 0);
+  const notional = Number(candidate.capital);
+  if (!Number.isFinite(notional) || notional < 0) {
+    return {
+      riskStatus: 'blocked',
+      approvalState: 'required',
+      summary: 'Execution notional must be a finite non-negative number.',
+    };
+  }
+
   const { requireApprovalAboveNotional } = getRiskParameters();
   const approvalState =
     !Number.isFinite(requireApprovalAboveNotional) || notional > requireApprovalAboveNotional

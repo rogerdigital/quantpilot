@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { assessExecutionCandidate } from '../src/app/routes/core-data.js';
 import { createGatewayHandler } from '../src/gateways/alpaca.js';
+import { apiCache, shouldCache } from '../src/middleware/cache.js';
 import {
   getKillSwitch,
   getRiskParameters,
   resetKillSwitch,
   resetRiskParameters,
+  updateRiskParameters,
 } from '../src/modules/risk/risk-state.js';
 import { invokeGatewayRoute } from './helpers/invoke-gateway.js';
 
@@ -23,6 +25,7 @@ const handler = createGatewayHandler({
 });
 
 function resetRiskState() {
+  apiCache.clear();
   resetKillSwitch();
   resetRiskParameters();
 }
@@ -52,6 +55,36 @@ test('kill switch endpoint and risk workbench expose the same current state', as
 
   assert.deepEqual(killSwitchResponse.json.killSwitch, activation.json.killSwitch);
   assert.deepEqual(workbenchResponse.json.killSwitch, activation.json.killSwitch);
+});
+
+test('kill switch derives operator attribution', async () => {
+  const activation = await invokeGatewayRoute(handler, {
+    method: 'POST',
+    path: '/api/v1/risk/kill-switch',
+    body: { active: true, activatedBy: 'spoofed-user', reason: 'preserve this state' },
+  });
+  assert.equal(activation.json.killSwitch.activatedBy, 'local-user');
+});
+
+test('kill switch rejects invalid requests without changing state', async () => {
+  const activation = await invokeGatewayRoute(handler, {
+    method: 'POST',
+    path: '/api/v1/risk/kill-switch',
+    body: { active: true, reason: 'preserve this state' },
+  });
+  const activeState = activation.json.killSwitch;
+
+  for (const body of [{}, null, { active: 'true' }]) {
+    const response = await invokeGatewayRoute(handler, {
+      method: 'POST',
+      path: '/api/v1/risk/kill-switch',
+      body,
+    });
+    assert.equal(response.statusCode, 400, JSON.stringify(body));
+    assert.equal(response.json.code, 'INVALID_KILL_SWITCH_REQUEST');
+    const current = await invokeGatewayRoute(handler, { path: '/api/v1/risk/kill-switch' });
+    assert.deepEqual(current.json.killSwitch, activeState);
+  }
 });
 
 test('risk parameter updates reject invalid values without mutation', async () => {
@@ -147,6 +180,15 @@ test('risk state getters return copies', () => {
   assert.equal(getKillSwitch().active, false);
 });
 
+test('risk parameters are not cached and API reads current authoritative values', async () => {
+  assert.equal(shouldCache('GET', '/api/risk/parameters'), false);
+  const initial = await invokeGatewayRoute(handler, { path: '/api/v1/risk/parameters' });
+  assert.equal(initial.json.parameters.maxDailyLossPct, 3);
+  updateRiskParameters({ maxDailyLossPct: 4.5 });
+  const current = await invokeGatewayRoute(handler, { path: '/api/v1/risk/parameters' });
+  assert.equal(current.json.parameters.maxDailyLossPct, 4.5);
+});
+
 test('execution assessment requires approval above a finite threshold and blocks when killed', async () => {
   const invalid = await invokeGatewayRoute(handler, {
     method: 'POST',
@@ -175,4 +217,14 @@ test('execution assessment requires approval above a finite threshold and blocks
   const blocked = assessExecutionCandidate({ capital: 0 });
   assert.equal(blocked.riskStatus, 'blocked');
   assert.equal(blocked.approvalState, 'required');
+});
+
+test('execution assessment blocks invalid notionals', () => {
+  for (const capital of [Number.NaN, Number.POSITIVE_INFINITY, -1, 'not-a-number']) {
+    assert.deepEqual(assessExecutionCandidate({ capital }), {
+      riskStatus: 'blocked',
+      approvalState: 'required',
+      summary: 'Execution notional must be a finite non-negative number.',
+    });
+  }
 });

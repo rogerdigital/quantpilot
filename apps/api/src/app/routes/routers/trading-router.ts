@@ -43,8 +43,16 @@ export async function handleTradingRoutes({
 
   const body = (await readJsonBody(req)) as TradingOrderBody | null;
   const { symbol, side, orderType, qty, price, source } = body || ({} as TradingOrderBody);
+  const hasPrice = Boolean(body && Object.hasOwn(body, 'price'));
 
-  if (!symbol || !side || !orderType || !qty || qty <= 0) {
+  if (
+    !symbol ||
+    !side ||
+    !orderType ||
+    typeof qty !== 'number' ||
+    !Number.isFinite(qty) ||
+    qty <= 0
+  ) {
     writeJson(res, 400, {
       ok: false,
       message: 'Missing required fields: symbol, side, orderType, qty',
@@ -52,10 +60,18 @@ export async function handleTradingRoutes({
     return true;
   }
 
-  if ((orderType === 'limit' || orderType === 'stop') && (!price || price <= 0)) {
-    writeJson(res, 400, { ok: false, message: 'price is required for limit and stop orders' });
+  if (
+    (hasPrice && (typeof price !== 'number' || !Number.isFinite(price) || price <= 0)) ||
+    ((orderType === 'limit' || orderType === 'stop') && !hasPrice)
+  ) {
+    writeJson(res, 400, {
+      ok: false,
+      message: 'price must be a finite positive number when provided or required',
+    });
     return true;
   }
+
+  const validatedPrice = hasPrice ? (price as number) : null;
 
   const strategyId = `terminal-${symbol.toLowerCase()}-${side}`;
   const strategyDetail = getStrategy(strategyId);
@@ -64,7 +80,7 @@ export async function handleTradingRoutes({
       ? strategyDetail.strategy
       : buildAdhocStrategy(symbol, side)
   ) as ReturnType<typeof buildAdhocStrategy>;
-  const capital = price ? qty * price : qty * 100;
+  const capital = validatedPrice === null ? qty * 100 : qty * validatedPrice;
   const candidate = {
     strategyId: strategy.id,
     strategyName: strategy.name,
@@ -83,12 +99,12 @@ export async function handleTradingRoutes({
         side: side.toUpperCase(),
         weight: 1.0,
         qty,
-        price: price || null,
+        price: validatedPrice,
         orderType,
         rationale: `Terminal ${side} order from trading desk`,
       },
     ],
-    summary: `Terminal ${side.toUpperCase()} ${qty} ${symbol}${price ? ` @ $${price}` : ''} (${orderType})`,
+    summary: `Terminal ${side.toUpperCase()} ${qty} ${symbol}${validatedPrice === null ? '' : ` @ $${validatedPrice}`} (${orderType})`,
     metadata: {
       family: strategy.family,
       requestedBy: 'terminal',

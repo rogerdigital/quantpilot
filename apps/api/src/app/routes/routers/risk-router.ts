@@ -28,12 +28,25 @@ interface RiskPolicy {
 
 const riskPolicies: RiskPolicy[] = [];
 
+function getOperatorId(userAccount: unknown): string {
+  if (
+    userAccount &&
+    typeof userAccount === 'object' &&
+    'id' in userAccount &&
+    typeof userAccount.id === 'string'
+  ) {
+    return userAccount.id;
+  }
+  return 'local-user';
+}
+
 export async function handleRiskRoutes({
   req,
   reqUrl,
   res,
   readJsonBody,
   writeJson,
+  userAccount,
 }: GatewayRouteContext) {
   const writeForbidden = (permission: string, action = '') =>
     writeForbiddenJson(writeJson, res, permission, action);
@@ -195,15 +208,25 @@ export async function handleRiskRoutes({
       writeForbidden('risk:review', 'toggle kill switch');
       return true;
     }
-    const body = (await readJsonBody(req)) as {
-      active?: boolean;
-      activatedBy?: string;
-      reason?: string;
-    } | null;
+    const body = await readJsonBody(req);
+    if (
+      !body ||
+      typeof body !== 'object' ||
+      Array.isArray(body) ||
+      !('active' in body) ||
+      typeof body.active !== 'boolean'
+    ) {
+      writeJson(res, 400, {
+        ok: false,
+        code: 'INVALID_KILL_SWITCH_REQUEST',
+        message: 'active must be a boolean.',
+      });
+      return true;
+    }
     const killSwitch = setKillSwitch({
-      active: body?.active === true,
-      activatedBy: body?.activatedBy || null,
-      reason: body?.reason || null,
+      active: body.active,
+      activatedBy: getOperatorId(userAccount),
+      reason: 'reason' in body && typeof body.reason === 'string' ? body.reason : null,
     });
     writeJson(res, 200, { ok: true, killSwitch });
     return true;
