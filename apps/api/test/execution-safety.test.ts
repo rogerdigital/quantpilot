@@ -362,3 +362,24 @@ test('terminal orders reject invalid numeric inputs before appending a handoff',
 
   assert.equal(listExecutionHandoffs().handoffs.length, beforeHandoffs);
 });
+
+test('terminal orders report notional overflow without appending a handoff', async () => {
+  const handler = alpacaHandler();
+  const beforeHandoffs = listExecutionHandoffs().handoffs.length;
+
+  const response = await invokeGatewayRoute(handler, {
+    method: 'POST',
+    path: '/api/v1/trading/orders',
+    body: {
+      symbol: 'AAPL',
+      side: 'buy',
+      orderType: 'market',
+      qty: Number.MAX_VALUE,
+      price: 2,
+    },
+  });
+
+  assert.equal(response.statusCode, 400);
+  assert.equal(response.json.code, 'INVALID_ORDER_NOTIONAL');
+  assert.equal(listExecutionHandoffs().handoffs.length, beforeHandoffs);
+});

@@ -217,6 +217,7 @@ test('execution assessment requires approval above a finite threshold and blocks
   const blocked = assessExecutionCandidate({ capital: 0 });
   assert.equal(blocked.riskStatus, 'blocked');
   assert.equal(blocked.approvalState, 'required');
+  assert.equal(blocked.code, 'KILL_SWITCH_ACTIVE');
 });
 
 test('execution assessment blocks invalid notionals', () => {
@@ -224,6 +225,7 @@ test('execution assessment blocks invalid notionals', () => {
     assert.deepEqual(assessExecutionCandidate({ capital }), {
       riskStatus: 'blocked',
       approvalState: 'required',
+      code: 'INVALID_ORDER_NOTIONAL',
       summary: 'Execution notional must be a finite non-negative number.',
     });
   }

@@ -113,9 +113,9 @@ export async function handleTradingRoutes({
   };
   const riskAssessment = assessExecutionCandidate(candidate);
   if (riskAssessment.riskStatus === 'blocked') {
-    writeJson(res, 409, {
+    writeJson(res, riskAssessment.code === 'KILL_SWITCH_ACTIVE' ? 409 : 400, {
       ok: false,
-      code: 'KILL_SWITCH_ACTIVE',
+      code: riskAssessment.code,
       message: riskAssessment.summary,
     });
     return true;

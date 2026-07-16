@@ -10,6 +10,19 @@ const now = () => new Date().toISOString();
 
 type AnyRecord = Record<string, any>;
 
+type ExecutionCandidateAssessment =
+  | {
+      riskStatus: 'blocked';
+      approvalState: 'required';
+      code: 'KILL_SWITCH_ACTIVE' | 'INVALID_ORDER_NOTIONAL';
+      summary: string;
+    }
+  | {
+      riskStatus: 'pass';
+      approvalState: 'required' | 'not_required';
+      summary: string;
+    };
+
 const strategies: AnyRecord[] = [
   {
     id: 'momentum-core',
@@ -472,12 +485,13 @@ export function getRiskWorkbench(): RiskWorkbenchResponse {
   };
 }
 
-export function assessExecutionCandidate(candidate: AnyRecord) {
+export function assessExecutionCandidate(candidate: AnyRecord): ExecutionCandidateAssessment {
   const killSwitchState = getKillSwitch();
   if (killSwitchState.active) {
     return {
       riskStatus: 'blocked',
       approvalState: 'required',
+      code: 'KILL_SWITCH_ACTIVE',
       summary: 'Execution is blocked while the kill switch is active.',
     };
   }
@@ -487,6 +501,7 @@ export function assessExecutionCandidate(candidate: AnyRecord) {
     return {
       riskStatus: 'blocked',
       approvalState: 'required',
+      code: 'INVALID_ORDER_NOTIONAL',
       summary: 'Execution notional must be a finite non-negative number.',
     };
   }
