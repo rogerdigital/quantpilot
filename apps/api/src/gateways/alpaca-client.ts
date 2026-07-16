@@ -567,19 +567,47 @@ export async function handleUnifiedBrokerSubmit(
   req: IncomingMessage,
   res: ServerResponse
 ) {
-  if (config.brokerAdapter === 'custom-http') {
-    await handleCustomBrokerSubmit(config, req, res);
-    return;
+  switch (config.brokerAdapter) {
+    case 'custom-http':
+      await handleCustomBrokerSubmit(config, req, res);
+      return;
+    case 'alpaca':
+      await handleSubmitOrders(config, req, res);
+      return;
+    case 'simulated':
+      writeJson(res, 409, {
+        code: 'SIMULATED_BROKER_LOCAL_ONLY',
+        message: 'The simulated broker is local-only and cannot be mutated over HTTP.',
+      });
+      return;
+    default:
+      writeJson(res, 400, {
+        code: 'UNSUPPORTED_BROKER_ADAPTER',
+        message: `Unsupported broker adapter: ${config.brokerAdapter}`,
+      });
   }
-  await handleSubmitOrders(config, req, res);
 }
 
 export async function handleUnifiedBrokerState(config: GatewayConfig, res: ServerResponse) {
-  if (config.brokerAdapter === 'custom-http') {
-    await handleCustomBrokerState(config, res);
-    return;
+  switch (config.brokerAdapter) {
+    case 'custom-http':
+      await handleCustomBrokerState(config, res);
+      return;
+    case 'alpaca':
+      await handleBrokerState(config, res);
+      return;
+    case 'simulated':
+      writeJson(res, 409, {
+        code: 'SIMULATED_BROKER_LOCAL_ONLY',
+        message: 'The simulated broker state is available only in the local runtime.',
+      });
+      return;
+    default:
+      writeJson(res, 400, {
+        code: 'UNSUPPORTED_BROKER_ADAPTER',
+        message: `Unsupported broker adapter: ${config.brokerAdapter}`,
+      });
   }
-  await handleBrokerState(config, res);
 }
 
 export async function handleUnifiedBrokerCancel(
@@ -587,9 +615,23 @@ export async function handleUnifiedBrokerCancel(
   orderId: string,
   res: ServerResponse
 ) {
-  if (config.brokerAdapter === 'custom-http') {
-    await handleCustomBrokerCancel(config, orderId, res);
-    return;
+  switch (config.brokerAdapter) {
+    case 'custom-http':
+      await handleCustomBrokerCancel(config, orderId, res);
+      return;
+    case 'alpaca':
+      await handleCancelOrder(config, orderId, res);
+      return;
+    case 'simulated':
+      writeJson(res, 409, {
+        code: 'SIMULATED_BROKER_LOCAL_ONLY',
+        message: 'The simulated broker is local-only and cannot be mutated over HTTP.',
+      });
+      return;
+    default:
+      writeJson(res, 400, {
+        code: 'UNSUPPORTED_BROKER_ADAPTER',
+        message: `Unsupported broker adapter: ${config.brokerAdapter}`,
+      });
   }
-  await handleCancelOrder(config, orderId, res);
 }

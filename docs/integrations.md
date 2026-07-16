@@ -6,8 +6,8 @@
 
 - [runtime.ts](../apps/web/src/app/config/runtime.ts)
 - [.env.example](../.env.example)
-- [main.mjs](../apps/api/src/main.mjs)
-- [alpaca.mjs](../apps/api/src/gateways/alpaca.mjs)
+- [main.ts](../apps/api/src/main.ts)
+- [alpaca.ts](../apps/api/src/gateways/alpaca.ts)
 
 ## 推荐接法
 
@@ -15,7 +15,7 @@
 
 ```bash
 VITE_BROKER_PROVIDER=custom-http
-VITE_BROKER_HTTP_URL=/api/broker
+VITE_BROKER_HTTP_URL=/api/v1/broker
 ```
 
 然后由 Node gateway 通过 `BROKER_ADAPTER` 决定后端实际接 Alpaca 还是你自己的 HTTP broker。
@@ -59,7 +59,7 @@ VITE_BROKER_HTTP_URL=/api/broker
 - `custom-http`
 - `alpaca`
 
-其中 `custom-http` 现在既可以直连外部 URL，也可以默认走同源 ` /api/broker ` 网关。推荐优先走同源网关。
+其中 `custom-http` 可以显式配置外部 URL，也可以默认走同源 `/api/v1/broker` 网关。需要服务端执行安全策略时，应走同源网关。
 
 如果使用 `custom-http`，请求格式为：
 
@@ -111,21 +111,29 @@ VITE_BROKER_HTTP_URL=/api/broker
 - 行情：`https://data.alpaca.markets/v2/stocks/snapshots`
 - 交易：`https://paper-api.alpaca.markets/v2/orders` 或 `https://api.alpaca.markets/v2/orders`
 
-当前前端访问的是：
+当前前端访问的 Alpaca 行情接口是：
 
-- `/api/alpaca/market/snapshots`
-- `/api/alpaca/broker/orders`
-- `/api/alpaca/broker/state`
-- `/api/alpaca/broker/orders/:id`
+- `/api/v1/alpaca/market/snapshots`
+- `/api/v1/alpaca/market/bars`
 
-统一 broker adapter 还提供：
+所有 broker 变更统一通过：
 
-- `/api/broker/health`
-- `/api/broker/orders`
-- `/api/broker/state`
-- `/api/broker/orders/:id`
+- `POST /api/v1/broker/orders`
+- `DELETE /api/v1/broker/orders/:id`
 
-这些接口由 [alpaca.mjs](../apps/api/src/gateways/alpaca.mjs) 代理到 Alpaca。
+只读 broker 接口为：
+
+- `GET /api/v1/broker/health`
+- `GET /api/v1/broker/state`
+
+raw Alpaca order mutation 路由不对外开放。统一 mutation 会在访问上游前检查：
+
+- 当前会话具有 `execution:approve` 权限；无 token 的本地 operator 保持现有完整权限
+- `simulated` 模式不能连接远程 broker，且 simulated adapter 只能在本地运行
+- `paper` / `live` 模式必须与 Alpaca paper / live endpoint 一致
+- live 模式必须使用有效凭据并设置 `QUANTPILOT_LIVE_TRADING_ACK=I_UNDERSTAND_LIVE_TRADING_RISK`
+
+这些接口由 [alpaca.ts](../apps/api/src/gateways/alpaca.ts) 执行安全检查并代理到实际 broker adapter。
 
 ## 启动方式
 

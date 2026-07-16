@@ -14,15 +14,14 @@ import {
 } from '../middleware/cache.js';
 import { rateLimitHttp } from '../middleware/rate-limit-http.js';
 import { requestIdHttp } from '../middleware/request-id-http.js';
+import { evaluateExecutionPolicy } from '../modules/risk/execution-policy.js';
 import {
   executeBrokerCycle,
   getBrokerHealthSnapshot,
   getMarketSnapshot,
   handleBrokerState,
-  handleCancelOrder,
   handleHistoricalBars,
   handleSnapshots,
-  handleSubmitOrders,
   handleUnifiedBrokerCancel,
   handleUnifiedBrokerState,
   handleUnifiedBrokerSubmit,
@@ -98,6 +97,24 @@ export function createGatewayHandler(options: Record<string, unknown> = {}) {
         gatewayDependencies,
         userAccount: authResult.user,
       };
+
+      const isUnifiedBrokerMutation =
+        (req.method === 'POST' && reqUrl.pathname === '/api/broker/orders') ||
+        (req.method === 'DELETE' && reqUrl.pathname.startsWith('/api/broker/orders/'));
+      if (isUnifiedBrokerMutation) {
+        const decision = evaluateExecutionPolicy({
+          config,
+          permissions: authResult.user?.permissions ?? null,
+        });
+        if (!decision.allowed) {
+          writeJson(res, decision.status, {
+            code: decision.code,
+            message: decision.message,
+          });
+          return;
+        }
+      }
+
       if (!isVersioned && reqUrl.pathname.startsWith('/api/')) {
         res.setHeader('Deprecation', 'true');
         res.setHeader('Sunset', 'Sat, 01 Nov 2025 00:00:00 GMT');
@@ -182,17 +199,8 @@ export function createGatewayHandler(options: Record<string, unknown> = {}) {
         await handleHistoricalBars(config, reqUrl, res);
         return;
       }
-      if (req.method === 'POST' && reqUrl.pathname === '/api/alpaca/broker/orders') {
-        await handleSubmitOrders(config, req, res);
-        return;
-      }
       if (req.method === 'GET' && reqUrl.pathname === '/api/alpaca/broker/state') {
         await handleBrokerState(config, res);
-        return;
-      }
-      if (req.method === 'DELETE' && reqUrl.pathname.startsWith('/api/alpaca/broker/orders/')) {
-        const orderId = reqUrl.pathname.split('/').at(-1);
-        await handleCancelOrder(config, orderId!, res);
         return;
       }
       writeJson(res, 404, { message: 'not found' });

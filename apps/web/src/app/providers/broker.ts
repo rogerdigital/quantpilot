@@ -159,7 +159,7 @@ function normalizeAlpacaPosition(position: any) {
 }
 
 function alpacaBroker(config: RuntimeConfig): BrokerProvider {
-  const baseUrl = `${config.alpacaProxyBase}/broker`;
+  const baseUrl = `${API_PREFIX}/broker`;
   const modeLabel = config.tradingMode === 'live' ? 'Live' : 'Paper';
   return {
     id: 'alpaca',
