@@ -40,21 +40,6 @@ export function createSimulatedBrokerAdapter(opts?: {
 
     async submitOrder(request: BrokerOrderRequest): Promise<BrokerOrderStatus> {
       await delay();
-      if (shouldFail()) {
-        const status: BrokerOrderStatus = {
-          clientOrderId: request.clientOrderId,
-          brokerId: nextId(),
-          status: 'rejected',
-          filledQty: 0,
-          avgFillPrice: 0,
-          submittedAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-          rejectReason: 'Simulated rejection',
-        };
-        orders.set(request.clientOrderId, status);
-        return status;
-      }
-
       const existing = positions.get(request.symbol);
       if (request.side === 'SELL' && (existing?.qty ?? 0) < request.qty) {
         const status: BrokerOrderStatus = {
@@ -66,6 +51,21 @@ export function createSimulatedBrokerAdapter(opts?: {
           submittedAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
           rejectReason: 'Insufficient simulated position.',
+        };
+        orders.set(request.clientOrderId, status);
+        return status;
+      }
+
+      if (shouldFail()) {
+        const status: BrokerOrderStatus = {
+          clientOrderId: request.clientOrderId,
+          brokerId: nextId(),
+          status: 'rejected',
+          filledQty: 0,
+          avgFillPrice: 0,
+          submittedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          rejectReason: 'Simulated rejection',
         };
         orders.set(request.clientOrderId, status);
         return status;

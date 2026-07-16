@@ -86,6 +86,51 @@ test('simulated broker adapter: rejects sells larger than the simulated position
   assert.deepEqual(await adapter.fetchOrderStatus('oversell-sell-1'), result);
 });
 
+test('simulated broker adapter: prioritizes position rejection over simulated failure', async () => {
+  const originalRandom = Math.random;
+  let randomCalls = 0;
+  Math.random = () => (randomCalls++ === 0 ? 1 : 0);
+  try {
+    const adapter = createSimulatedBrokerAdapter({ failRate: 1, seed: 26 });
+    await adapter.submitOrder({
+      clientOrderId: 'priority-buy-1',
+      symbol: 'AAPL',
+      side: 'BUY',
+      qty: 1,
+      price: 100,
+      orderType: 'limit',
+      timeInForce: 'day',
+    });
+    const oversizedSell = await adapter.submitOrder({
+      clientOrderId: 'priority-sell-1',
+      symbol: 'AAPL',
+      side: 'SELL',
+      qty: 10,
+      price: 100,
+      orderType: 'limit',
+      timeInForce: 'day',
+    });
+    assert.equal(oversizedSell.rejectReason, 'Insufficient simulated position.');
+    assert.equal(randomCalls, 1);
+    assert.deepEqual(await adapter.fetchOrderStatus('priority-sell-1'), oversizedSell);
+
+    const validBuy = await adapter.submitOrder({
+      clientOrderId: 'priority-buy-2',
+      symbol: 'AAPL',
+      side: 'BUY',
+      qty: 1,
+      price: 100,
+      orderType: 'limit',
+      timeInForce: 'day',
+    });
+    assert.equal(validBuy.status, 'rejected');
+    assert.equal(validBuy.rejectReason, 'Simulated rejection');
+    assert.equal(randomCalls, 2);
+  } finally {
+    Math.random = originalRandom;
+  }
+});
+
 test('simulated broker adapter: allows selling the full simulated position', async () => {
   const adapter = createSimulatedBrokerAdapter({ seed: 27 });
   await adapter.submitOrder({
