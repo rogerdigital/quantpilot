@@ -96,6 +96,15 @@ export async function handleTradingRoutes({
     },
   };
   const riskAssessment = assessExecutionCandidate(candidate);
+  if (riskAssessment.riskStatus === 'blocked') {
+    writeJson(res, 409, {
+      ok: false,
+      code: 'KILL_SWITCH_ACTIVE',
+      message: riskAssessment.summary,
+    });
+    return true;
+  }
+
   const handoff = appendExecutionHandoff({
     id: `handoff-terminal-${Date.now()}`,
     ...candidate,

@@ -4,6 +4,7 @@ import type {
   ExecutionPlanRecord,
   RiskWorkbenchResponse,
 } from '../../../../../packages/shared-types/src/trading.ts';
+import { getKillSwitch, getRiskParameters } from '../../modules/risk/risk-state.js';
 
 const now = () => new Date().toISOString();
 
@@ -118,13 +119,6 @@ const accountSnapshots: BrokerAccountSnapshotRecord[] = [
     createdAt: now(),
   },
 ];
-
-const riskParameters: AnyRecord = {
-  maxPositionWeightPct: 20,
-  maxDailyLossPct: 3,
-  maxDrawdownPct: 10,
-  requireApprovalAboveNotional: 25000,
-};
 
 export function listStrategies() {
   return { ok: true, strategies };
@@ -353,25 +347,6 @@ export function createExecutionHandoff(strategyId: string, payload: AnyRecord = 
   return { ok: true, handoff };
 }
 
-export function getRiskParameters() {
-  return { ...riskParameters };
-}
-
-export function updateRiskParameters(payload: AnyRecord = {}) {
-  Object.assign(riskParameters, payload);
-  return getRiskParameters();
-}
-
-export function resetRiskParameters() {
-  Object.assign(riskParameters, {
-    maxPositionWeightPct: 20,
-    maxDailyLossPct: 3,
-    maxDrawdownPct: 10,
-    requireApprovalAboveNotional: 25000,
-  });
-  return getRiskParameters();
-}
-
 export function listRiskEvents() {
   return riskEvents;
 }
@@ -451,7 +426,7 @@ export function getRiskWorkbench(): RiskWorkbenchResponse {
     runbook: [],
     policies: [],
     assessments: [],
-    killSwitch: { active: false, activatedAt: null, activatedBy: null, reason: null },
+    killSwitch: getKillSwitch(),
     reviewQueue: {
       riskEvents: [],
       executionPlans: executionPlans.filter((plan) => plan.approvalState === 'required'),
@@ -498,9 +473,21 @@ export function getRiskWorkbench(): RiskWorkbenchResponse {
 }
 
 export function assessExecutionCandidate(candidate: AnyRecord) {
+  const killSwitchState = getKillSwitch();
+  if (killSwitchState.active) {
+    return {
+      riskStatus: 'blocked',
+      approvalState: 'required',
+      summary: 'Execution is blocked while the kill switch is active.',
+    };
+  }
+
   const notional = Number(candidate.capital || 0);
+  const { requireApprovalAboveNotional } = getRiskParameters();
   const approvalState =
-    notional > riskParameters.requireApprovalAboveNotional ? 'required' : 'not_required';
+    !Number.isFinite(requireApprovalAboveNotional) || notional > requireApprovalAboveNotional
+      ? 'required'
+      : 'not_required';
   return {
     riskStatus: 'pass',
     approvalState,

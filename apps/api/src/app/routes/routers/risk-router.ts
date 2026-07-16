@@ -5,14 +5,14 @@ import {
 import { writeForbiddenJson } from '../../../modules/auth/permission-catalog.js';
 import { hasPermission } from '../../../modules/auth/service.js';
 import {
-  appendRiskEvent,
-  getRiskEvent,
+  getKillSwitch,
   getRiskParameters,
-  getRiskWorkbench,
-  listRiskEvents,
+  RiskParameterError,
   resetRiskParameters,
+  setKillSwitch,
   updateRiskParameters,
-} from '../core-data.js';
+} from '../../../modules/risk/risk-state.js';
+import { appendRiskEvent, getRiskEvent, getRiskWorkbench, listRiskEvents } from '../core-data.js';
 import type { GatewayRouteContext } from '../types.js';
 
 interface RiskPolicy {
@@ -27,12 +27,6 @@ interface RiskPolicy {
 }
 
 const riskPolicies: RiskPolicy[] = [];
-const killSwitch: {
-  active: boolean;
-  activatedAt: string | null;
-  activatedBy: string | null;
-  reason: string | null;
-} = { active: false, activatedAt: null, activatedBy: null, reason: null };
 
 export async function handleRiskRoutes({
   req,
@@ -55,10 +49,19 @@ export async function handleRiskRoutes({
       return true;
     }
     const body = await readJsonBody(req);
-    writeJson(res, 200, {
-      ok: true,
-      parameters: updateRiskParameters(body as Record<string, unknown>),
-    });
+    try {
+      writeJson(res, 200, {
+        ok: true,
+        parameters: updateRiskParameters(body),
+      });
+    } catch (error) {
+      if (!(error instanceof RiskParameterError)) throw error;
+      writeJson(res, 400, {
+        ok: false,
+        code: 'INVALID_RISK_PARAMETERS',
+        message: error.message,
+      });
+    }
     return true;
   }
 
@@ -197,16 +200,17 @@ export async function handleRiskRoutes({
       activatedBy?: string;
       reason?: string;
     } | null;
-    killSwitch.active = Boolean(body?.active);
-    killSwitch.activatedAt = killSwitch.active ? new Date().toISOString() : null;
-    killSwitch.activatedBy = body?.activatedBy || null;
-    killSwitch.reason = body?.reason || null;
+    const killSwitch = setKillSwitch({
+      active: body?.active === true,
+      activatedBy: body?.activatedBy || null,
+      reason: body?.reason || null,
+    });
     writeJson(res, 200, { ok: true, killSwitch });
     return true;
   }
 
   if (req.method === 'GET' && reqUrl.pathname === '/api/risk/kill-switch') {
-    writeJson(res, 200, { ok: true, killSwitch });
+    writeJson(res, 200, { ok: true, killSwitch: getKillSwitch() });
     return true;
   }
 

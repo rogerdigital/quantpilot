@@ -16,6 +16,7 @@ import { rateLimitHttp } from '../middleware/rate-limit-http.js';
 import { requestIdHttp } from '../middleware/request-id-http.js';
 import { getSession } from '../modules/auth/service.js';
 import { evaluateExecutionPolicy } from '../modules/risk/execution-policy.js';
+import { getKillSwitch } from '../modules/risk/risk-state.js';
 import {
   executeBrokerCycle,
   getBrokerHealthSnapshot,
@@ -109,7 +110,7 @@ export function createGatewayHandler(options: Record<string, unknown> = {}) {
         const decision = evaluateExecutionPolicy({
           config,
           permissions: authResult.user?.permissions ?? getSession().user.permissions,
-          killSwitchActive: false,
+          killSwitchActive: getKillSwitch().active,
         });
         if (!decision.allowed) {
           writeJson(res, decision.status, {

@@ -1775,6 +1775,20 @@ export type OperationsWorkbenchResponse = {
   };
 };
 
+export type RiskParameters = {
+  maxPositionWeightPct: number;
+  maxDailyLossPct: number;
+  maxDrawdownPct: number;
+  requireApprovalAboveNotional: number;
+};
+
+export type KillSwitchState = {
+  active: boolean;
+  activatedAt: string | null;
+  activatedBy: string | null;
+  reason: string | null;
+};
+
 export type RiskWorkbenchResponse = {
   ok: boolean;
   generatedAt: string;
@@ -1845,12 +1859,7 @@ export type RiskWorkbenchResponse = {
     overallSeverity: string;
     findings: { dimension: string; message: string; severity: string }[];
   }>;
-  killSwitch?: {
-    active: boolean;
-    activatedAt: string | null;
-    activatedBy: string | null;
-    reason: string | null;
-  };
+  killSwitch?: KillSwitchState;
   reviewQueue: {
     riskEvents: Array<NonNullable<MonitoringStatusSnapshot['recent']['latestRiskEvent']>>;
     executionPlans: ExecutionPlanRecord[];

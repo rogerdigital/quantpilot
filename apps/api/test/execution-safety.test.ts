@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { listExecutionHandoffs } from '../src/app/routes/core-data.js';
 import { createGatewayHandler } from '../src/gateways/alpaca.js';
 import { createGatewayConfig } from '../src/gateways/alpaca-config.js';
 import { signToken } from '../src/modules/auth/jwt-service.js';
 import { evaluateExecutionPolicy } from '../src/modules/risk/execution-policy.js';
+import { resetKillSwitch, resetRiskParameters } from '../src/modules/risk/risk-state.js';
 import { invokeGatewayRoute } from './helpers/invoke-gateway.js';
 
 const originalFetch = globalThis.fetch;
@@ -11,6 +13,8 @@ const originalJwtSecret = process.env.JWT_SECRET;
 
 test.afterEach(() => {
   globalThis.fetch = originalFetch;
+  resetKillSwitch();
+  resetRiskParameters();
 });
 
 test.after(() => {
@@ -278,4 +282,50 @@ test('rejects unsupported broker adapters without upstream access', async () => 
   assert.equal(response.statusCode, 400);
   assert.equal(response.json.code, 'UNSUPPORTED_BROKER_ADAPTER');
   assert.equal(upstreamCalls, 0);
+});
+
+test('active kill switch blocks terminal submit and unified broker mutations', async () => {
+  let upstreamCalls = 0;
+  globalThis.fetch = async () => {
+    upstreamCalls += 1;
+    return new Response('{}', { status: 200 });
+  };
+  const handler = alpacaHandler();
+  const beforeHandoffs = listExecutionHandoffs().handoffs.length;
+
+  const activation = await invokeGatewayRoute(handler, {
+    method: 'POST',
+    path: '/api/v1/risk/kill-switch',
+    body: { active: true, activatedBy: 'test-operator', reason: 'safety test' },
+  });
+  assert.equal(activation.statusCode, 200);
+
+  try {
+    for (const request of [
+      {
+        method: 'POST',
+        path: '/api/v1/trading/orders',
+        body: { symbol: 'AAPL', side: 'buy', orderType: 'market', qty: 1 },
+      },
+      {
+        method: 'POST',
+        path: '/api/v1/broker/orders',
+        body: { orders: [{ symbol: 'AAPL', qty: 1, side: 'BUY' }] },
+      },
+      { method: 'DELETE', path: '/api/v1/broker/orders/order-1' },
+    ]) {
+      const response = await invokeGatewayRoute(handler, request);
+      assert.equal(response.statusCode, 409, `${request.method} ${request.path}`);
+      assert.equal(response.json.code, 'KILL_SWITCH_ACTIVE');
+    }
+
+    assert.equal(upstreamCalls, 0);
+    assert.equal(listExecutionHandoffs().handoffs.length, beforeHandoffs);
+  } finally {
+    await invokeGatewayRoute(handler, {
+      method: 'POST',
+      path: '/api/v1/risk/kill-switch',
+      body: { active: false },
+    });
+  }
 });
