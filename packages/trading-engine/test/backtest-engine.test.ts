@@ -127,6 +127,76 @@ describe('runBacktestEngine invariants', () => {
     assert.equal(result.tradeCount, 2);
   });
 
+  it('produces identical results when mixed same-day orders have reversed universe order', () => {
+    const barsFromCloses = (closes: number[]) =>
+      closes.map((close, index) => {
+        const open = index >= 5 ? 100 : close;
+        return {
+          time: `2024-01-0${index + 1}`,
+          open,
+          high: Math.max(open, close),
+          low: Math.min(open, close),
+          close,
+          volume: 10_000,
+        };
+      });
+    const externalBars = {
+      SELL: barsFromCloses([40, 40, 40, 50, 50, 40, 100]),
+      BUY: barsFromCloses([40, 40, 40, 70, 60, 60, 100]),
+    };
+    const config = {
+      ...baseConfig,
+      startDate: '2024-01-01',
+      endDate: '2024-01-07',
+      initialCapital: 20_000,
+      buyThreshold: 60,
+      sellThreshold: 40,
+      maxPositionWeight: 0.95,
+      slippagePct: 0,
+      commissionPct: 0,
+      externalBars,
+    };
+
+    const sellFirst = runBacktestEngine({ ...config, universe: ['SELL', 'BUY'] });
+    const buyFirst = runBacktestEngine({ ...config, universe: ['BUY', 'SELL'] });
+
+    assert.equal(sellFirst.tradeCount, 3, 'the scenario should buy, then sell and buy');
+    assert.equal(buyFirst.tradeCount, 3, 'reversing the universe should preserve all intents');
+    assert.deepEqual(buyFirst, sellFirst);
+  });
+
+  it('includes buy commission in realized round-trip pnl', () => {
+    const closes = [40, 40, 40, 50, 50, 40, 101];
+    const bars = closes.map((close, index) => {
+      const open = index === 5 ? 100 : index === 6 ? 101 : close;
+      return {
+        time: `2024-01-0${index + 1}`,
+        open,
+        high: Math.max(open, close),
+        low: Math.min(open, close),
+        close,
+        volume: 10_000,
+      };
+    });
+
+    const result = runBacktestEngine({
+      ...baseConfig,
+      startDate: '2024-01-01',
+      endDate: '2024-01-07',
+      universe: ['ROUNDTRIP'],
+      buyThreshold: 60,
+      sellThreshold: 40,
+      maxPositionWeight: 0.25,
+      slippagePct: 0,
+      commissionPct: 0,
+      commissionModel: { model: 'fixed', fixedAmount: 100 },
+      externalBars: { ROUNDTRIP: bars },
+    });
+
+    assert.equal(result.tradeCount, 2);
+    assert.equal(result.winRatePct, 0, 'the gross gain is smaller than two-sided commissions');
+  });
+
   it('uses the last close to value a holding when its current bar is missing', () => {
     const constantBar = (time: string, close: number) => ({
       time,
