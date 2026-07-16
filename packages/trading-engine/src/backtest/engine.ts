@@ -128,20 +128,20 @@ export function runBacktestEngine(config: BacktestConfig): BacktestResult {
   const holdings: Map<string, Holding> = new Map();
   const equityCurve: DailyEquityPoint[] = [];
   const trades: BacktestTrade[] = [];
+  const lastCloseBySymbol: Map<string, number> = new Map();
 
   for (const date of allDates) {
     // Update price histories
     symbolStates.forEach((ss) => {
       const bar = ss.bars.get(date);
-      if (bar) ss.history.push(bar.close);
+      if (bar) {
+        ss.history.push(bar.close);
+        lastCloseBySymbol.set(ss.symbol, bar.close);
+      }
     });
 
-    // Current market prices
-    const prices: Map<string, number> = new Map();
-    symbolStates.forEach((ss) => {
-      const bar = ss.bars.get(date);
-      if (bar) prices.set(ss.symbol, bar.close);
-    });
+    // Valuation prices use the last known close for symbols without a bar today.
+    const prices: Map<string, number> = new Map(lastCloseBySymbol);
 
     // Calculate portfolio equity
     let portfolioValue = cash;

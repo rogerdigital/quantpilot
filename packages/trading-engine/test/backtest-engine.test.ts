@@ -60,4 +60,55 @@ describe('runBacktestEngine invariants', () => {
       assert.ok(point.cash >= -0.01, `cash ${point.cash} went negative on ${point.date}`);
     }
   });
+
+  it('uses the last close to value a holding when its current bar is missing', () => {
+    const constantBar = (time: string, close: number) => ({
+      time,
+      open: close,
+      high: close,
+      low: close,
+      close,
+      volume: 10_000,
+    });
+    const result = runBacktestEngine({
+      ...baseConfig,
+      startDate: '2024-01-01',
+      endDate: '2024-01-07',
+      universe: ['AAPL', 'MSFT'],
+      buyThreshold: 0,
+      sellThreshold: -1,
+      maxPositionWeight: 0.25,
+      slippagePct: 0,
+      commissionPct: 0,
+      externalBars: {
+        AAPL: [
+          constantBar('2024-01-01', 100),
+          constantBar('2024-01-02', 100),
+          constantBar('2024-01-03', 100),
+          constantBar('2024-01-04', 100),
+          constantBar('2024-01-05', 100),
+          constantBar('2024-01-07', 100),
+        ],
+        MSFT: [constantBar('2024-01-06', 200)],
+      },
+    });
+
+    assert.equal(result.tradeCount, 1, 'the missing AAPL bar must not create another trade');
+    assert.equal(result.equityCurve[4]?.cash, 75_000, 'AAPL should be bought on its fifth bar');
+    assert.equal(
+      result.equityCurve[5]?.cash,
+      result.equityCurve[4]?.cash,
+      'cash should not change on the date without an AAPL bar'
+    );
+    assert.equal(result.maxDrawdownPct, 0);
+    for (const point of result.equityCurve) {
+      assert.ok(Number.isFinite(point.equity), `non-finite equity on ${point.date}`);
+      assert.ok(point.equity > 0, `non-positive equity on ${point.date}`);
+      assert.equal(
+        point.equity,
+        100_000,
+        `equity changed without a real price move on ${point.date}`
+      );
+    }
+  });
 });
