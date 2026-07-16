@@ -50,12 +50,18 @@ function calculateBuyFill(
   price: number,
   volume: number,
   budget: number,
+  availableCash: number,
   slippageConfig: SlippageConfig,
   commissionConfig: CommissionConfig
 ): { qty: number; execPrice: number; commission: number; cost: number } | undefined {
-  let qty = Math.floor(budget / price);
+  if (price <= 0 || budget <= 0 || availableCash <= 0) return undefined;
 
-  while (qty > 0) {
+  let low = 1;
+  let high = Math.floor(budget / price);
+  let bestFill: { qty: number; execPrice: number; commission: number; cost: number } | undefined;
+
+  while (low <= high) {
+    const qty = Math.floor((low + high) / 2);
     const { executionPrice: execPrice } = calcSlippage(
       { price, quantity: qty, side: 'buy', volume },
       slippageConfig
@@ -65,13 +71,15 @@ function calculateBuyFill(
       commissionConfig
     ).commission;
     const cost = qty * execPrice + commission;
-    if (cost <= budget) return { qty, execPrice, commission, cost };
-
-    const reduction = Math.max(1, Math.ceil((cost - budget) / execPrice));
-    qty -= reduction;
+    if (cost <= budget && cost <= availableCash) {
+      bestFill = { qty, execPrice, commission, cost };
+      low = qty + 1;
+    } else {
+      high = qty - 1;
+    }
   }
 
-  return undefined;
+  return bestFill;
 }
 
 /**
@@ -280,6 +288,7 @@ export function runBacktestEngine(config: BacktestConfig): BacktestResult {
         intent.bar.open,
         intent.bar.volume,
         budget,
+        cash,
         slippageConfig,
         commissionConfig
       );

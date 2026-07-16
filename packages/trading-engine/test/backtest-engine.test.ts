@@ -127,6 +127,39 @@ describe('runBacktestEngine invariants', () => {
     assert.equal(result.tradeCount, 2);
   });
 
+  it('fills the largest affordable quantity with volume slippage', () => {
+    const initialCapital = 100_000 / 0.95;
+    const bars = [1, 2, 3, 4, 5, 6].map((day) => ({
+      time: `2024-01-0${day}`,
+      open: 100,
+      high: 100,
+      low: 100,
+      close: 100,
+      volume: 100,
+    }));
+
+    const result = runBacktestEngine({
+      ...baseConfig,
+      startDate: '2024-01-01',
+      endDate: '2024-01-06',
+      initialCapital,
+      universe: ['VOLUME'],
+      buyThreshold: 0,
+      sellThreshold: -1,
+      maxPositionWeight: 1,
+      slippagePct: 0,
+      commissionPct: 0,
+      slippageModel: { model: 'volume', volumeImpact: 0.1 },
+      externalBars: { VOLUME: bars },
+    });
+
+    const expectedCash = initialCapital - 618 * 161.8;
+    assert.ok(
+      Math.abs(result.equityCurve.at(-1)!.cash - expectedCash) < 0.001,
+      '618 shares are affordable while 619 shares exceed the 100,000 budget'
+    );
+  });
+
   it('produces identical results when mixed same-day orders have reversed universe order', () => {
     const barsFromCloses = (closes: number[]) =>
       closes.map((close, index) => {
