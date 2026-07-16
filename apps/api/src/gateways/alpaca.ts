@@ -14,6 +14,7 @@ import {
 } from '../middleware/cache.js';
 import { rateLimitHttp } from '../middleware/rate-limit-http.js';
 import { requestIdHttp } from '../middleware/request-id-http.js';
+import { getSession } from '../modules/auth/service.js';
 import { evaluateExecutionPolicy } from '../modules/risk/execution-policy.js';
 import {
   executeBrokerCycle,
@@ -98,13 +99,17 @@ export function createGatewayHandler(options: Record<string, unknown> = {}) {
         userAccount: authResult.user,
       };
 
+      const brokerCancelMatch =
+        req.method === 'DELETE' ? /^\/api\/broker\/orders\/([^/]+)$/.exec(reqUrl.pathname) : null;
+      const brokerCancelOrderId = brokerCancelMatch?.[1];
       const isUnifiedBrokerMutation =
         (req.method === 'POST' && reqUrl.pathname === '/api/broker/orders') ||
-        (req.method === 'DELETE' && reqUrl.pathname.startsWith('/api/broker/orders/'));
+        Boolean(brokerCancelOrderId);
       if (isUnifiedBrokerMutation) {
         const decision = evaluateExecutionPolicy({
           config,
-          permissions: authResult.user?.permissions ?? null,
+          permissions: authResult.user?.permissions ?? getSession().user.permissions,
+          killSwitchActive: false,
         });
         if (!decision.allowed) {
           writeJson(res, decision.status, {
@@ -186,9 +191,8 @@ export function createGatewayHandler(options: Record<string, unknown> = {}) {
         await handleUnifiedBrokerState(config, res);
         return;
       }
-      if (req.method === 'DELETE' && reqUrl.pathname.startsWith('/api/broker/orders/')) {
-        const orderId = reqUrl.pathname.split('/').at(-1);
-        await handleUnifiedBrokerCancel(config, orderId!, res);
+      if (brokerCancelOrderId) {
+        await handleUnifiedBrokerCancel(config, brokerCancelOrderId, res);
         return;
       }
       if (req.method === 'GET' && reqUrl.pathname === '/api/alpaca/market/snapshots') {

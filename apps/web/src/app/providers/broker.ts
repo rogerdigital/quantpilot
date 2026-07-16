@@ -6,10 +6,7 @@ import type {
 } from '@shared-types/trading.ts';
 import { API_PREFIX, fetchJson, jsonHeaders } from '../api/http.ts';
 
-function resolveBrowserBrokerBase(config: RuntimeConfig): string {
-  if (config.brokerHttpUrl) return config.brokerHttpUrl.replace(/\/$/, '');
-  return new URL(`${API_PREFIX}/broker`, window.location.origin).toString();
-}
+const BROWSER_BROKER_BASE = `${API_PREFIX}/broker`;
 
 function simulatedBroker(): BrokerProvider {
   return {
@@ -44,8 +41,8 @@ function simulatedBroker(): BrokerProvider {
   };
 }
 
-function customHttpBroker(config: RuntimeConfig): BrokerProvider {
-  const baseUrl = resolveBrowserBrokerBase(config);
+function customHttpBroker(): BrokerProvider {
+  const baseUrl = BROWSER_BROKER_BASE;
   return {
     id: 'custom-http',
     label: 'HTTP Broker Gateway',
@@ -159,7 +156,7 @@ function normalizeAlpacaPosition(position: any) {
 }
 
 function alpacaBroker(config: RuntimeConfig): BrokerProvider {
-  const baseUrl = `${API_PREFIX}/broker`;
+  const baseUrl = BROWSER_BROKER_BASE;
   const modeLabel = config.tradingMode === 'live' ? 'Live' : 'Paper';
   return {
     id: 'alpaca',
@@ -267,6 +264,6 @@ function alpacaBroker(config: RuntimeConfig): BrokerProvider {
 
 export function createBrokerProvider(config: RuntimeConfig): BrokerProvider {
   if (config.brokerProvider === 'alpaca') return alpacaBroker(config);
-  if (config.brokerProvider === 'custom-http') return customHttpBroker(config);
+  if (config.brokerProvider === 'custom-http') return customHttpBroker();
   return simulatedBroker();
 }

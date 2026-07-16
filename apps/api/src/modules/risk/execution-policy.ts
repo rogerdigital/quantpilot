@@ -6,16 +6,16 @@ export type ExecutionPolicyDecision =
 
 export interface ExecutionPolicyInput {
   config: GatewayConfig;
-  permissions: readonly string[] | null;
-  killSwitchActive?: boolean;
+  permissions: readonly string[];
+  killSwitchActive: boolean;
 }
 
 export function evaluateExecutionPolicy({
   config,
   permissions,
-  killSwitchActive = false,
+  killSwitchActive,
 }: ExecutionPolicyInput): ExecutionPolicyDecision {
-  if (permissions !== null && !permissions.includes('execution:approve')) {
+  if (!permissions.includes('execution:approve')) {
     return {
       allowed: false,
       status: 403,
@@ -41,6 +41,16 @@ export function evaluateExecutionPolicy({
     config.brokerAdapter === 'alpaca' || config.brokerAdapter === 'custom-http';
   if (!isRemoteAdapter) {
     return { allowed: true };
+  }
+
+  if (config.brokerAdapter === 'alpaca' && !config.alpacaUsePaper && !config.liveTradingEnabled) {
+    return {
+      allowed: false,
+      status: 409,
+      code: 'LIVE_TRADING_DISABLED',
+      message:
+        'Live trading requires the live endpoint, credentials, and explicit risk acknowledgement.',
+    };
   }
 
   if (config.tradingMode === 'simulated') {

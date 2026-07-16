@@ -41,7 +41,11 @@ test('execution policy checks permission, endpoint mode, live acknowledgement, a
     alpacaSecretKey: 'test-secret',
   });
   assert.deepEqual(
-    evaluateExecutionPolicy({ config: paperConfig, permissions: ['dashboard:read'] }),
+    evaluateExecutionPolicy({
+      config: paperConfig,
+      permissions: [],
+      killSwitchActive: false,
+    }),
     {
       allowed: false,
       status: 403,
@@ -57,14 +61,25 @@ test('execution policy checks permission, endpoint mode, live acknowledgement, a
     alpacaKeyId: 'test-key',
     alpacaSecretKey: 'test-secret',
   });
-  const mismatch = evaluateExecutionPolicy({
+  const missingPermissionBeforeLiveGate = evaluateExecutionPolicy({
+    config: liveEndpointInSimulatedMode,
+    permissions: [],
+    killSwitchActive: false,
+  });
+  assert.equal(missingPermissionBeforeLiveGate.allowed, false);
+  if (!missingPermissionBeforeLiveGate.allowed) {
+    assert.equal(missingPermissionBeforeLiveGate.code, 'EXECUTION_PERMISSION_REQUIRED');
+  }
+
+  const disabledLiveEndpoint = evaluateExecutionPolicy({
     config: liveEndpointInSimulatedMode,
     permissions: ['execution:approve'],
+    killSwitchActive: false,
   });
-  assert.equal(mismatch.allowed, false);
-  if (!mismatch.allowed) {
-    assert.equal(mismatch.status, 409);
-    assert.equal(mismatch.code, 'TRADING_MODE_MISMATCH');
+  assert.equal(disabledLiveEndpoint.allowed, false);
+  if (!disabledLiveEndpoint.allowed) {
+    assert.equal(disabledLiveEndpoint.status, 409);
+    assert.equal(disabledLiveEndpoint.code, 'LIVE_TRADING_DISABLED');
   }
 
   const liveWithoutAck = createGatewayConfig({
@@ -78,21 +93,27 @@ test('execution policy checks permission, endpoint mode, live acknowledgement, a
   const disabled = evaluateExecutionPolicy({
     config: liveWithoutAck,
     permissions: ['execution:approve'],
+    killSwitchActive: false,
   });
   assert.equal(disabled.allowed, false);
   if (!disabled.allowed) assert.equal(disabled.code, 'LIVE_TRADING_DISABLED');
 
   const killSwitched = evaluateExecutionPolicy({
     config: paperConfig,
-    permissions: null,
+    permissions: ['execution:approve'],
     killSwitchActive: true,
   });
   assert.equal(killSwitched.allowed, false);
   if (!killSwitched.allowed) assert.equal(killSwitched.code, 'KILL_SWITCH_ACTIVE');
 
-  assert.deepEqual(evaluateExecutionPolicy({ config: paperConfig, permissions: null }), {
-    allowed: true,
-  });
+  assert.deepEqual(
+    evaluateExecutionPolicy({
+      config: paperConfig,
+      permissions: ['execution:approve'],
+      killSwitchActive: false,
+    }),
+    { allowed: true }
+  );
 });
 
 test('blocks a simulated-mode order before it reaches the live Alpaca endpoint', async () => {
@@ -114,8 +135,40 @@ test('blocks a simulated-mode order before it reaches the live Alpaca endpoint',
   });
 
   assert.equal(response.statusCode, 409);
-  assert.match(response.json.code, /LIVE_TRADING_DISABLED|TRADING_MODE_MISMATCH/);
+  assert.equal(response.json.code, 'LIVE_TRADING_DISABLED');
   assert.equal(upstreamCalls, 0);
+});
+
+test('rejects malformed cancel paths before upstream access', async () => {
+  let upstreamCalls = 0;
+  globalThis.fetch = async () => {
+    upstreamCalls += 1;
+    return new Response(null, { status: 204 });
+  };
+  const handler = alpacaHandler();
+
+  for (const path of ['/api/v1/broker/orders/', '/api/v1/broker/orders/order-1/nested']) {
+    const response = await invokeGatewayRoute(handler, { method: 'DELETE', path });
+    assert.equal(response.statusCode, 404, path);
+  }
+  assert.equal(upstreamCalls, 0);
+});
+
+test('accepts exactly one non-empty cancel order id for the local operator', async () => {
+  let upstreamCalls = 0;
+  globalThis.fetch = async () => {
+    upstreamCalls += 1;
+    return new Response(null, { status: 204 });
+  };
+  const handler = alpacaHandler();
+
+  const response = await invokeGatewayRoute(handler, {
+    method: 'DELETE',
+    path: '/api/v1/broker/orders/order-1',
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(upstreamCalls, 1);
 });
 
 test('does not expose raw Alpaca order mutation routes', async () => {

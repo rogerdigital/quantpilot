@@ -15,10 +15,9 @@
 
 ```bash
 VITE_BROKER_PROVIDER=custom-http
-VITE_BROKER_HTTP_URL=/api/v1/broker
 ```
 
-然后由 Node gateway 通过 `BROKER_ADAPTER` 决定后端实际接 Alpaca 还是你自己的 HTTP broker。
+浏览器端的 `custom-http` 与 `alpaca` provider 都固定访问同源 `/api/v1/broker`。Node gateway 再通过 `BROKER_ADAPTER` 决定后端实际接 Alpaca 还是你自己的 HTTP broker。
 
 ## 行情 Provider
 
@@ -59,14 +58,14 @@ VITE_BROKER_HTTP_URL=/api/v1/broker
 - `custom-http`
 - `alpaca`
 
-其中 `custom-http` 可以显式配置外部 URL，也可以默认走同源 `/api/v1/broker` 网关。需要服务端执行安全策略时，应走同源网关。
+`custom-http` 与 `alpaca` 的浏览器端 broker 操作只走同源 `/api/v1/broker` 网关，不接受浏览器端 broker URL 覆盖。
 
 如果使用 `custom-http`，请求格式为：
 
 - 方法：`POST`
 - Body：订单批次 JSON
 
-如果上游 broker 需要鉴权，建议把 `VITE_BROKER_HTTP_URL` 指向你自己的同源网关，再由服务端注入鉴权头。不要把 broker 密钥放进前端 `VITE_*` 变量。
+自定义上游地址和鉴权只通过服务端 `BROKER_UPSTREAM_URL`、`BROKER_UPSTREAM_API_KEY` 与 `BROKER_UPSTREAM_AUTH_SCHEME` 配置。不要把 broker 地址或密钥放进前端 `VITE_*` 变量。
 
 请求体示例：
 
