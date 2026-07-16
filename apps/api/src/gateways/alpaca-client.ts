@@ -253,12 +253,13 @@ function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
-function isValidAlpacaOrder(value: unknown): value is AlpacaOrder {
+function isValidAlpacaOrder(value: unknown, expectedClientOrderId: string): value is AlpacaOrder {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const order = value as Record<string, unknown>;
   return (
     isNonEmptyString(order.id) &&
     isNonEmptyString(order.client_order_id) &&
+    order.client_order_id === expectedClientOrderId &&
     isNonEmptyString(order.symbol) &&
     typeof order.side === 'string' &&
     ['buy', 'sell'].includes(order.side.toLowerCase()) &&
@@ -455,7 +456,7 @@ export async function handleSubmitOrders(
       continue;
     }
     const payload = await response.json().catch(() => null);
-    if (!isValidAlpacaOrder(payload)) {
+    if (!isValidAlpacaOrder(payload, clientOrderId)) {
       upstreamRejectionCount += 1;
       rejectedOrders.push(normalizeRejectedOrder(rejectedOrder, 'invalid upstream response'));
       continue;

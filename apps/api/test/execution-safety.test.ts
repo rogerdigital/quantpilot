@@ -356,9 +356,10 @@ test('isolates an Alpaca non-2xx rejection and preserves later accepted orders',
 
 test('rejects missing, non-ASCII, and oversized client order ids before Alpaca submission', async () => {
   let upstreamCalls = 0;
-  globalThis.fetch = async () => {
+  globalThis.fetch = async (_input, init) => {
     upstreamCalls += 1;
-    return Response.json(alpacaAcceptedOrder('unexpected', 'AAPL'));
+    const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    return Response.json(alpacaAcceptedOrder(String(body.client_order_id), String(body.symbol)));
   };
   const handler = alpacaHandler();
 
@@ -470,6 +471,40 @@ test('rejects invalid Alpaca 2xx payloads and continues the batch', async () => 
     );
     assert.equal(JSON.stringify(response.json).includes('raw-upstream-secret'), false);
   }
+});
+
+test('rejects a mismatched Alpaca client order id and continues the batch', async () => {
+  let upstreamCalls = 0;
+  globalThis.fetch = async (_input, init) => {
+    upstreamCalls += 1;
+    const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    const clientOrderId =
+      upstreamCalls === 1 ? 'different-client-order-id' : String(body.client_order_id);
+    return Response.json(alpacaAcceptedOrder(clientOrderId, String(body.symbol)));
+  };
+  const handler = alpacaHandler();
+
+  const response = await invokeGatewayRoute(handler, {
+    method: 'POST',
+    path: '/api/v1/broker/orders',
+    body: {
+      orders: [
+        { symbol: 'AAPL', qty: 1, side: 'BUY', clientOrderId: 'expected-aapl-1' },
+        { symbol: 'MSFT', qty: 1, side: 'BUY', clientOrderId: 'expected-msft-2' },
+      ],
+    },
+  });
+
+  assert.equal(response.statusCode, 207);
+  assert.equal(upstreamCalls, 2);
+  assert.deepEqual(
+    (response.json.orders as { clientOrderId: string }[]).map((order) => order.clientOrderId),
+    ['expected-msft-2']
+  );
+  assert.equal(
+    (response.json.rejectedOrders as { tag: string }[])[0].tag,
+    'invalid upstream response'
+  );
 });
 
 test('requires execution approval permission for unified submit and cancel', async () => {

@@ -64,6 +64,78 @@ describe('remote broker providers', () => {
   });
 
   it.each([
+    200, 207,
+  ] as const)('preserves normalized Alpaca accepted orders from HTTP %s', async (status) => {
+    const acceptedOrder: BrokerOrder = {
+      id: 'alpaca-order-1',
+      clientOrderId: 'caller-order-1',
+      side: 'BUY',
+      symbol: 'AAPL',
+      qty: 2.5,
+      filledQty: 1.25,
+      filledAvgPrice: 201.75,
+      status: 'partially_filled',
+      submittedAt: '2026-07-17T00:00:00.000Z',
+      updatedAt: '2026-07-17T00:01:00.000Z',
+      cancelable: true,
+      source: 'alpaca',
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              message: 'Broker batch result.',
+              orders: [acceptedOrder],
+              rejectedOrders: status === 207 ? [order] : [],
+            }),
+            {
+              status,
+              headers: { 'Content-Type': 'application/json' },
+            }
+          )
+      )
+    );
+    const provider = createBrokerProvider(createConfig('alpaca'));
+
+    const result = await provider.submitOrders({ orders: [order] });
+
+    expect(result.connected).toBe(true);
+    expect(result.orders).toEqual([acceptedOrder]);
+  });
+
+  it.each([
+    'custom-http',
+    'alpaca',
+  ] as const)('disconnects %s when a structured batch payload contains invalid field types', async (brokerProvider) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              message: 42,
+              orders: [null, 'not-an-order'],
+              rejectedOrders: [false],
+            }),
+            {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }
+          )
+      )
+    );
+    const provider = createBrokerProvider(createConfig(brokerProvider));
+
+    const result = await provider.submitOrders({ orders: [order] });
+
+    expect(result.connected).toBe(false);
+    expect(result.orders).toEqual([]);
+    expect(result.rejectedOrders).toEqual([]);
+  });
+
+  it.each([
     ['custom-http', 400],
     ['custom-http', 502],
     ['alpaca', 400],
@@ -97,7 +169,7 @@ describe('remote broker providers', () => {
     const result = await provider.submitOrders({ orders: [order] });
 
     expect(result).toEqual({
-      connected: false,
+      connected: status === 400,
       message: 'No remote orders were accepted.',
       orders: [],
       rejectedOrders: [rejectedOrder],

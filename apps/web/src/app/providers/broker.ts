@@ -14,6 +14,14 @@ interface BrokerBatchPayload {
   rejectedOrders: BrokerOrder[];
 }
 
+function isNonNullObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isObjectArray(value: unknown): value is Record<string, unknown>[] {
+  return Array.isArray(value) && value.every(isNonNullObject);
+}
+
 async function submitRemoteBrokerBatch(orders: BrokerOrder[]) {
   const response = await fetch(`${BROWSER_BROKER_BASE}/orders`, {
     method: 'POST',
@@ -28,13 +36,20 @@ async function submitRemoteBrokerBatch(orders: BrokerOrder[]) {
     throw new Error(`Broker batch submission failed with HTTP ${response.status}.`);
   }
   const payload = rawPayload as Partial<BrokerBatchPayload>;
+  if (
+    (payload.message !== undefined && typeof payload.message !== 'string') ||
+    (payload.orders !== undefined && !isObjectArray(payload.orders)) ||
+    (payload.rejectedOrders !== undefined && !isObjectArray(payload.rejectedOrders))
+  ) {
+    throw new Error('Invalid broker batch response.');
+  }
   if (![200, 207, 400, 502].includes(response.status)) {
     throw new Error(
       payload.message || `Broker batch submission failed with HTTP ${response.status}.`
     );
   }
   return {
-    connected: response.status === 200 || response.status === 207,
+    connected: response.status !== 502,
     message: payload.message,
     orders: Array.isArray(payload.orders) ? payload.orders : [],
     rejectedOrders: Array.isArray(payload.rejectedOrders) ? payload.rejectedOrders : [],
@@ -200,7 +215,7 @@ function alpacaBroker(config: RuntimeConfig): BrokerProvider {
       }
       try {
         const payload = await submitRemoteBrokerBatch(orders);
-        const results = payload.orders.map(normalizeAlpacaOrder);
+        const results = payload.orders as BrokerOrder[];
         return {
           connected: payload.connected,
           message: payload?.message || `Alpaca accepted ${results.length} orders.`,
