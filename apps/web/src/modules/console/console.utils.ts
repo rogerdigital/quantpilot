@@ -320,25 +320,13 @@ export function translateRuntimeText(locale: AppLocale, text: string) {
       /本地模拟 broker 无远程撤单动作。/g,
       'The local simulated broker has no remote cancel action.',
     ],
-    [
-      /未配置 VITE_BROKER_HTTP_URL，当前仅使用本地实盘账户模拟链路。/g,
-      'VITE_BROKER_HTTP_URL is not configured. Only the local live mirror is active.',
-    ],
     [/Broker 网关已同步 (\d+) 笔订单。/g, 'Broker gateway synced $1 orders.'],
     [
       /Broker 网关不可用，保留本地镜像执行。/g,
       'Broker gateway unavailable. Keeping local mirrored execution. ',
     ],
-    [
-      /未配置 VITE_BROKER_HTTP_URL，无法同步远程账户。/g,
-      'VITE_BROKER_HTTP_URL is not configured. Cannot sync the remote account.',
-    ],
     [/Broker 网关状态同步成功。/g, 'Broker gateway state sync succeeded.'],
     [/Broker 状态同步失败。/g, 'Broker state sync failed. '],
-    [
-      /未配置 VITE_BROKER_HTTP_URL，无法撤单。/g,
-      'VITE_BROKER_HTTP_URL is not configured. Cancel is unavailable.',
-    ],
     [/Broker 网关已发出撤单请求 (.+)。/g, 'Broker gateway submitted a cancel request for $1.'],
     [/Broker 撤单失败。/g, 'Broker cancel failed. '],
     [/本轮没有新的远程订单。/g, 'No new remote orders in this cycle.'],

@@ -25,14 +25,27 @@ Core variables:
   - Required only for `custom-http`.
 - `VITE_BROKER_PROVIDER`
   - `simulated`, `custom-http`, or `alpaca`.
-- `VITE_BROKER_HTTP_URL`
-  - Required only for `custom-http`.
 - `GATEWAY_PORT`
   - API gateway port. Default: `8787`.
 - `QUANTPILOT_TRADING_MODE`
   - Server mode: `simulated`, `paper`, or `live`.
 - `QUANTPILOT_CONTROL_PLANE_NAMESPACE`
   - Local runtime namespace.
+
+### Custom broker (gateway only)
+
+- `BROKER_ADAPTER`
+  - `simulated` (default), `custom-http`, or `alpaca`.
+- `BROKER_UPSTREAM_URL`
+  - Required when `BROKER_ADAPTER=custom-http`.
+- `BROKER_UPSTREAM_API_KEY`
+  - Optional server-only upstream API key.
+- `BROKER_UPSTREAM_AUTH_SCHEME`
+  - Upstream authorization scheme. Default: `Bearer`.
+
+`VITE_BROKER_PROVIDER=custom-http` still calls the same-origin
+`/api/v1/broker` gateway. The browser never receives the upstream URL or
+credentials.
 
 ### Alpaca / live trading (gateway only)
 

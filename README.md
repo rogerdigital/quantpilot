@@ -36,7 +36,6 @@ Copy `.env.example` to `.env` when you need local overrides.
 | `VITE_MARKET_DATA_PROVIDER` | `simulated`, `custom-http`, or `alpaca` |
 | `VITE_MARKET_DATA_HTTP_URL` | Optional HTTP market data gateway URL when using `custom-http` |
 | `VITE_BROKER_PROVIDER` | `simulated`, `custom-http`, or `alpaca` |
-| `VITE_BROKER_HTTP_URL` | Optional HTTP broker gateway URL when using `custom-http` |
 | `GATEWAY_PORT` | API gateway port, default `8787` |
 | `CORS_ORIGINS` | Allowed frontend origins for the API gateway |
 | `RATE_LIMIT_WINDOW_MS` | API gateway rate-limit window |
@@ -50,6 +49,14 @@ Copy `.env.example` to `.env` when you need local overrides.
 | `ALPACA_SECRET_KEY` | Alpaca API secret (gateway only) |
 | `ALPACA_USE_PAPER` | `true` (default) targets the paper endpoint; `false` targets live |
 | `QUANTPILOT_LIVE_TRADING_ACK` | Must equal `I_UNDERSTAND_LIVE_TRADING_RISK` to enable live trading |
+| `BROKER_ADAPTER` | Server broker adapter: `simulated`, `custom-http`, or `alpaca` |
+| `BROKER_UPSTREAM_URL` | Server-only upstream URL required by the `custom-http` adapter |
+| `BROKER_UPSTREAM_API_KEY` | Optional server-only API key for the custom broker |
+| `BROKER_UPSTREAM_AUTH_SCHEME` | Custom broker auth scheme, default `Bearer` |
+
+Both remote browser providers call the same-origin `/api/v1/broker` gateway. With
+`VITE_BROKER_PROVIDER=custom-http`, configure the upstream only on the server
+using `BROKER_ADAPTER=custom-http` and the `BROKER_UPSTREAM_*` variables.
 
 ---
 

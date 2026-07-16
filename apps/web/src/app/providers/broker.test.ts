@@ -9,16 +9,15 @@ const order: BrokerOrder = {
   qty: 1,
 };
 
-function createConfig(brokerProvider: ProviderKind): RuntimeConfig {
+function createConfig(brokerProvider: ProviderKind) {
   return {
     refreshMs: 5_000,
     tradingMode: 'paper',
     marketDataProvider: 'simulated',
     marketDataHttpUrl: '',
     brokerProvider,
-    brokerHttpUrl: 'https://browser-bypass.example/broker',
     alpacaProxyBase: 'https://browser-bypass.example/alpaca',
-  };
+  } satisfies RuntimeConfig;
 }
 
 describe('remote broker providers', () => {
@@ -38,7 +37,16 @@ describe('remote broker providers', () => {
         })
     );
     vi.stubGlobal('fetch', fetchMock);
-    const provider = createBrokerProvider(createConfig(brokerProvider));
+    const config = createConfig(brokerProvider);
+    expect(Object.keys(config)).toEqual([
+      'refreshMs',
+      'tradingMode',
+      'marketDataProvider',
+      'marketDataHttpUrl',
+      'brokerProvider',
+      'alpacaProxyBase',
+    ]);
+    const provider = createBrokerProvider(config);
 
     await provider.submitOrders({ orders: [order] });
     await provider.cancelOrder('order-1');

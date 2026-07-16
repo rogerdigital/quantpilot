@@ -23,7 +23,6 @@ vi.mock('../../app/config/runtime.ts', () => ({
     marketDataProvider: 'simulated',
     marketDataHttpUrl: '',
     brokerProvider: 'simulated',
-    brokerHttpUrl: '',
     alpacaProxyBase: '/api/v1/alpaca',
   },
 }));

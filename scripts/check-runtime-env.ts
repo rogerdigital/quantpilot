@@ -104,6 +104,7 @@ function main() {
   requirePositiveInteger(errors, values, 'VITE_REFRESH_MS');
   requireAllowed(errors, values, 'VITE_MARKET_DATA_PROVIDER', ['simulated', 'custom-http']);
   requireAllowed(errors, values, 'VITE_BROKER_PROVIDER', ['simulated', 'custom-http']);
+  requireAllowed(errors, values, 'BROKER_ADAPTER', ['simulated', 'custom-http', 'alpaca']);
 
   const tradingMode = resolveTradingMode(values);
   if (
@@ -121,9 +122,14 @@ function main() {
     );
   }
 
-  if (values.VITE_BROKER_PROVIDER === 'custom-http' && !values.VITE_BROKER_HTTP_URL) {
+  if (values.VITE_BROKER_PROVIDER === 'custom-http' && values.BROKER_ADAPTER !== 'custom-http') {
     const target = templateMode ? warnings : errors;
-    target.push('VITE_BROKER_HTTP_URL should be set when VITE_BROKER_PROVIDER=custom-http');
+    target.push('BROKER_ADAPTER should be custom-http when VITE_BROKER_PROVIDER=custom-http');
+  }
+
+  if (values.BROKER_ADAPTER === 'custom-http' && !values.BROKER_UPSTREAM_URL) {
+    const target = templateMode ? warnings : errors;
+    target.push('BROKER_UPSTREAM_URL should be set when BROKER_ADAPTER=custom-http');
   }
 
   if (values.QUANTPILOT_CONTROL_PLANE_NAMESPACE === '') {

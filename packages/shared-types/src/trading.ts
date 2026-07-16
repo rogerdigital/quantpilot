@@ -7,7 +7,6 @@ export type RuntimeConfig = {
   marketDataProvider: ProviderKind;
   marketDataHttpUrl: string;
   brokerProvider: ProviderKind;
-  brokerHttpUrl: string;
   alpacaProxyBase: string;
 };
 

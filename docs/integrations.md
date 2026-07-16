@@ -15,6 +15,10 @@
 
 ```bash
 VITE_BROKER_PROVIDER=custom-http
+BROKER_ADAPTER=custom-http
+BROKER_UPSTREAM_URL=https://broker.example.com
+BROKER_UPSTREAM_API_KEY=
+BROKER_UPSTREAM_AUTH_SCHEME=Bearer
 ```
 
 浏览器端的 `custom-http` 与 `alpaca` provider 都固定访问同源 `/api/v1/broker`。Node gateway 再通过 `BROKER_ADAPTER` 决定后端实际接 Alpaca 还是你自己的 HTTP broker。

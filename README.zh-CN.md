@@ -36,7 +36,6 @@ npm run dev        # Web 控制台 -> http://localhost:8080
 | `VITE_MARKET_DATA_PROVIDER` | `simulated`、`custom-http` 或 `alpaca` |
 | `VITE_MARKET_DATA_HTTP_URL` | 使用 `custom-http` 时的可选 HTTP 行情网关 URL |
 | `VITE_BROKER_PROVIDER` | `simulated`、`custom-http` 或 `alpaca` |
-| `VITE_BROKER_HTTP_URL` | 使用 `custom-http` 时的可选 HTTP broker 网关 URL |
 | `GATEWAY_PORT` | API 网关端口，默认 `8787` |
 | `CORS_ORIGINS` | API 网关允许的前端来源 |
 | `RATE_LIMIT_WINDOW_MS` | API 网关限流窗口 |
@@ -50,6 +49,14 @@ npm run dev        # Web 控制台 -> http://localhost:8080
 | `ALPACA_SECRET_KEY` | Alpaca API secret（仅网关使用） |
 | `ALPACA_USE_PAPER` | `true`（默认）指向纸面端点；`false` 指向实盘 |
 | `QUANTPILOT_LIVE_TRADING_ACK` | 须等于 `I_UNDERSTAND_LIVE_TRADING_RISK` 才能启用实盘交易 |
+| `BROKER_ADAPTER` | 服务端 broker adapter：`simulated`、`custom-http` 或 `alpaca` |
+| `BROKER_UPSTREAM_URL` | `custom-http` adapter 必填的服务端上游地址 |
+| `BROKER_UPSTREAM_API_KEY` | 自定义 broker 的可选服务端 API key |
+| `BROKER_UPSTREAM_AUTH_SCHEME` | 自定义 broker 鉴权方案，默认 `Bearer` |
+
+两个远程浏览器 provider 都固定访问同源 `/api/v1/broker` 网关。使用
+`VITE_BROKER_PROVIDER=custom-http` 时，只在服务端通过
+`BROKER_ADAPTER=custom-http` 和 `BROKER_UPSTREAM_*` 变量配置上游。
 
 ---
 
