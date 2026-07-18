@@ -6,10 +6,11 @@ export function BacktestCandidateStrategyRow(props: {
   item: StrategyCatalogItem;
   canQueueBacktest: boolean;
   submittingStrategyId: string;
+  failedStrategyId: string;
   formatPercent: (value: number) => string;
   onQueue: (strategyId: string) => void;
 }) {
-  const { locale, item, canQueueBacktest, submittingStrategyId } = props;
+  const { locale, item, canQueueBacktest, submittingStrategyId, failedStrategyId } = props;
 
   return (
     <InspectionMetricsRow
@@ -33,11 +34,15 @@ export function BacktestCandidateStrategyRow(props: {
             >
               {submittingStrategyId === item.id
                 ? locale === 'zh'
-                  ? '提交中...'
-                  : 'Queueing...'
-                : locale === 'zh'
-                  ? '发起回测'
-                  : 'Queue Backtest'}
+                  ? '运行中...'
+                  : 'Running...'
+                : failedStrategyId === item.id
+                  ? locale === 'zh'
+                    ? '重试回测'
+                    : 'Retry Backtest'
+                  : locale === 'zh'
+                    ? '运行回测'
+                    : 'Run Backtest'}
             </button>
           ),
         },

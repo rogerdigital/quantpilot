@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { assessExecutionCandidate } from '../src/app/routes/core-data.js';
+import { assessExecutionCandidate, createBacktestRun } from '../src/app/routes/core-data.js';
 import { createGatewayHandler } from '../src/gateways/alpaca.js';
 import { apiCache, shouldCache } from '../src/middleware/cache.js';
 import { signToken } from '../src/modules/auth/jwt-service.js';
@@ -366,4 +366,107 @@ test('bulk execution actions use the same transition and audit path', async () =
   assert.equal(detail.json.plan.status, 'blocked');
   assert.equal(detail.json.plan.lifecycleStatus, 'cancelled');
   assert.equal(detail.json.runtimeEvents[0].type, 'cancel');
+});
+
+test('backtest runs are computed by the engine from a narrow server-owned contract', async () => {
+  const response = await invokeGatewayRoute(handler, {
+    method: 'POST',
+    path: '/api/v1/backtest/runs',
+    body: {
+      strategyId: 'momentum-core',
+      windowLabel: '30D',
+      initialCapital: 50_000,
+      universe: ['AAPL', 'MSFT'],
+    },
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.json.run.strategyId, 'momentum-core');
+  assert.equal(response.json.run.windowLabel, '30D');
+  assert.equal(response.json.result.runId, response.json.run.id);
+  assert.equal(response.json.result.strategyId, 'momentum-core');
+  for (const field of [
+    'annualizedReturnPct',
+    'maxDrawdownPct',
+    'sharpe',
+    'winRatePct',
+    'turnoverPct',
+  ]) {
+    assert.ok(Number.isFinite(response.json.result[field]), field);
+    assert.equal(response.json.run[field], response.json.result[field]);
+  }
+  assert.ok(Number.isInteger(response.json.result.metadata.tradeCount));
+  assert.ok(Array.isArray(response.json.result.metadata.equityCurve));
+  assert.match(response.json.result.metadata.startDate, /^\d{4}-\d{2}-\d{2}$/);
+  assert.match(response.json.result.metadata.endDate, /^\d{4}-\d{2}-\d{2}$/);
+  assert.equal(response.json.result.benchmarkReturnPct, null);
+  assert.equal(response.json.result.excessReturnPct, null);
+});
+
+test('backtest run requests reject forged metrics and invalid parameters', async () => {
+  const runsBefore = await invokeGatewayRoute(handler, { path: '/api/v1/backtest/runs' });
+  const resultsBefore = await invokeGatewayRoute(handler, { path: '/api/v1/backtest/results' });
+  const invalidBodies = [
+    { strategyId: 'momentum-core', windowLabel: '30D', metrics: { sharpe: 999 } },
+    { strategyId: 'momentum-core', windowLabel: '2024-01-01 -> 2026-03-01' },
+    { strategyId: 'momentum-core', windowLabel: '30D', startDate: 'not-a-date' },
+    { strategyId: 'momentum-core', windowLabel: '30D', initialCapital: 0 },
+    { strategyId: 'momentum-core', windowLabel: '30D', initialCapital: Number.NaN },
+    { strategyId: 'momentum-core', windowLabel: '30D', universe: [] },
+    { strategyId: 'momentum-core', windowLabel: '30D', universe: ['AAPL', 'AAPL'] },
+    {
+      strategyId: 'momentum-core',
+      windowLabel: '30D',
+      universe: Array.from({ length: 51 }, (_, index) => `SYM${index}`),
+    },
+    { strategyId: 'momentum-core', windowLabel: '30D', universe: ['AAPL', ''] },
+  ];
+
+  for (const body of invalidBodies) {
+    const response = await invokeGatewayRoute(handler, {
+      method: 'POST',
+      path: '/api/v1/backtest/runs',
+      body,
+    });
+    assert.equal(response.statusCode, 400, JSON.stringify(body));
+    assert.equal(response.json.code, 'INVALID_BACKTEST_REQUEST');
+  }
+
+  const runsAfter = await invokeGatewayRoute(handler, { path: '/api/v1/backtest/runs' });
+  const resultsAfter = await invokeGatewayRoute(handler, { path: '/api/v1/backtest/results' });
+  assert.equal(runsAfter.json.runs.length, runsBefore.json.runs.length);
+  assert.equal(resultsAfter.json.results.length, resultsBefore.json.results.length);
+});
+
+test('backtest runs reject unknown strategies without creating a result', async () => {
+  const response = await invokeGatewayRoute(handler, {
+    method: 'POST',
+    path: '/api/v1/backtest/runs',
+    body: { strategyId: 'missing', windowLabel: '30D' },
+  });
+
+  assert.equal(response.statusCode, 404);
+  assert.equal(response.json.code, 'STRATEGY_NOT_FOUND');
+});
+
+test('backtest run and result ids stay unique within the same millisecond', () => {
+  const originalNow = Date.now;
+  Date.now = () => 1_234_567_890;
+  try {
+    const request = {
+      strategyId: 'momentum-core',
+      windowLabel: '30D',
+      universe: ['AAPL'],
+    } as const;
+    const first = createBacktestRun(request);
+    const second = createBacktestRun(request);
+    assert.equal(first.ok, true);
+    assert.equal(second.ok, true);
+    if (first.ok && second.ok) {
+      assert.notEqual(first.run.id, second.run.id);
+      assert.notEqual(first.result.id, second.result.id);
+    }
+  } finally {
+    Date.now = originalNow;
+  }
 });

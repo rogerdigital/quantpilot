@@ -985,8 +985,8 @@ export type BacktestResultRecord = {
   sharpe: number;
   winRatePct: number;
   turnoverPct: number;
-  benchmarkReturnPct: number;
-  excessReturnPct: number;
+  benchmarkReturnPct: number | null;
+  excessReturnPct: number | null;
   reviewVerdict: string;
   createdAt: string;
   updatedAt: string;
@@ -2366,23 +2366,21 @@ export type WorkflowRunDetailResponse = {
   workflow: WorkflowRunRecord | null;
 };
 
-export type BacktestRunCreateRequest = {
+export type BacktestWindowLabel = '30D' | '90D' | '1Y';
+
+export type BacktestRunRequest = {
   strategyId: string;
-  windowLabel?: string;
-  requestedBy?: string;
-  maxAttempts?: number;
+  windowLabel: BacktestWindowLabel;
+  initialCapital?: number;
+  universe?: string[];
 };
+
+export type BacktestRunCreateRequest = BacktestRunRequest;
 
 export type BacktestRunCreateSnapshot = {
   ok: boolean;
   run: BacktestRunItem;
-  researchTask?: ResearchTaskRecord | null;
-  latestResult?: BacktestResultRecord | null;
-  workflow: {
-    id: string;
-    workflowId: string;
-    status: string;
-  };
+  result: BacktestResultRecord;
 };
 
 export type WorkflowStepRecord = {

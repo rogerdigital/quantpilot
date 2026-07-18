@@ -1,3 +1,4 @@
+import type { BacktestWindowLabel } from '@shared-types/trading.ts';
 import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ApiPermissionError } from '../../app/api/controlPlane.ts';
@@ -81,11 +82,7 @@ function getWorkbenchLaneLabel(locale: 'zh' | 'en', key: string) {
   return 'Blocked Or Rework';
 }
 
-const WINDOW_PRESETS = [
-  '2024-01-01 -> 2026-03-01',
-  '2023-01-01 -> 2024-12-31',
-  '2025-01-01 -> 2026-03-01',
-] as const;
+const WINDOW_PRESETS: BacktestWindowLabel[] = ['30D', '90D', '1Y'];
 
 function BacktestPage() {
   const { state, session, hasPermission } = useTradingSystem();
@@ -95,6 +92,7 @@ function BacktestPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const researchNavigation = useResearchNavigationContext(searchParams, navigate);
   const [submittingStrategyId, setSubmittingStrategyId] = useState('');
+  const [failedStrategyId, setFailedStrategyId] = useState('');
   const [reviewingRunId, setReviewingRunId] = useState('');
   const [evaluatingRunId, setEvaluatingRunId] = useState('');
   const [actionMessage, setActionMessage] = useState('');
@@ -103,7 +101,7 @@ function BacktestPage() {
     'all' | 'queued' | 'running' | 'completed' | 'needs_review'
   >('all');
   const [searchTerm, setSearchTerm] = useState('');
-  const [windowLabel, setWindowLabel] = useState('2024-01-01 -> 2026-03-01');
+  const [windowLabel, setWindowLabel] = useState<BacktestWindowLabel>('30D');
   const [refreshKey, setRefreshKey] = useState(0);
   const {
     data,
@@ -351,20 +349,21 @@ function BacktestPage() {
     setSubmittingStrategyId(strategyId);
     setActionMessage('');
     setActionError('');
+    setFailedStrategyId('');
     try {
       const result = await queueBacktestRun({
         strategyId,
         windowLabel,
-        requestedBy: session?.user.id || 'operator',
       });
       setActionMessage(
         locale === 'zh'
-          ? `已提交回测任务 ${result.run.strategyName}，窗口 ${result.run.windowLabel}，工作流 ${result.workflow.id} 已入队。`
-          : `Queued backtest for ${result.run.strategyName} with window ${result.run.windowLabel}. Workflow ${result.workflow.id} is now pending.`
+          ? `${result.run.strategyName} 回测完成：年化收益 ${fmtPct(result.result.annualizedReturnPct)}，Sharpe ${result.result.sharpe.toFixed(2)}。`
+          : `${result.run.strategyName} backtest completed: annualized return ${fmtPct(result.result.annualizedReturnPct)}, Sharpe ${result.result.sharpe.toFixed(2)}.`
       );
       requestRefresh();
     } catch (requestError) {
-      if (requestError instanceof ApiPermissionError) {
+      setFailedStrategyId(strategyId);
+      if (requestError instanceof ApiPermissionError && requestError.status === 403) {
         setActionError(
           formatPermissionError(
             locale,
@@ -504,26 +503,18 @@ function BacktestPage() {
           <div className="settings-form-grid">
             <label className="settings-field settings-field-wide">
               <span>{locale === 'zh' ? '时间窗口' : 'Window Label'}</span>
-              <input
+              <select
                 disabled={!canQueueBacktest || Boolean(submittingStrategyId)}
                 value={windowLabel}
-                onChange={(event) => setWindowLabel(event.target.value)}
-                placeholder="2024-01-01 -> 2026-03-01"
-              />
-            </label>
-          </div>
-          <div className="action-group">
-            {WINDOW_PRESETS.map((preset) => (
-              <button
-                key={preset}
-                type="button"
-                className="inline-action"
-                disabled={!canQueueBacktest || Boolean(submittingStrategyId)}
-                onClick={() => setWindowLabel(preset)}
+                onChange={(event) => setWindowLabel(event.target.value as BacktestWindowLabel)}
               >
-                {preset}
-              </button>
-            ))}
+                {WINDOW_PRESETS.map((preset) => (
+                  <option key={preset} value={preset}>
+                    {preset}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
           {!canQueueBacktest ? (
             <div className="status-copy">
@@ -1079,6 +1070,7 @@ function BacktestPage() {
               item={item}
               canQueueBacktest={canQueueBacktest}
               submittingStrategyId={submittingStrategyId}
+              failedStrategyId={failedStrategyId}
               formatPercent={fmtPct}
               onQueue={handleQueueBacktest}
             />
@@ -1509,7 +1501,8 @@ function BacktestPage() {
                   { label: 'Sharpe', value: item.sharpe.toFixed(2) },
                   {
                     label: locale === 'zh' ? '超额收益' : 'Excess Return',
-                    value: `${item.excessReturnPct.toFixed(1)}%`,
+                    value:
+                      item.excessReturnPct === null ? '--' : `${item.excessReturnPct.toFixed(1)}%`,
                   },
                   {
                     label: locale === 'zh' ? '胜率' : 'Win Rate',

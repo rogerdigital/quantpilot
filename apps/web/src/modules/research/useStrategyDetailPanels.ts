@@ -111,7 +111,7 @@ export function useStrategyDetailPanels(options: {
         { label: locale === 'zh' ? '状态' : 'Status', value: result.status },
         {
           label: locale === 'zh' ? '超额收益' : 'Excess',
-          value: `${result.excessReturnPct.toFixed(1)}%`,
+          value: result.excessReturnPct === null ? '--' : `${result.excessReturnPct.toFixed(1)}%`,
         },
       ],
     })),

@@ -1547,7 +1547,10 @@ function StrategiesPage() {
             },
             {
               label: locale === 'zh' ? '超额收益' : 'Excess Return',
-              value: latestResult ? `${latestResult.excessReturnPct.toFixed(1)}%` : '--',
+              value:
+                latestResult?.excessReturnPct == null
+                  ? '--'
+                  : `${latestResult.excessReturnPct.toFixed(1)}%`,
             },
           ]}
           detail={latestResult?.summary}

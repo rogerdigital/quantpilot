@@ -1,9 +1,19 @@
+import { randomUUID } from 'node:crypto';
 import type {
+  BacktestResultRecord,
+  BacktestRunItem,
+  BacktestRunRequest,
+  BacktestWindowLabel,
   BrokerAccountSnapshotRecord,
   ExecutionLedgerEntry,
   ExecutionPlanRecord,
   RiskWorkbenchResponse,
 } from '../../../../../packages/shared-types/src/trading.ts';
+import { runBacktestEngine } from '../../../../../packages/trading-engine/src/backtest/engine.js';
+import {
+  DEFAULT_ENGINE_CONFIG,
+  STOCK_UNIVERSE,
+} from '../../../../../packages/trading-engine/src/core/constants.js';
 import { getKillSwitch, getRiskParameters } from '../../modules/risk/risk-state.js';
 
 const now = () => new Date().toISOString();
@@ -75,31 +85,49 @@ const strategies: AnyRecord[] = [
   },
 ];
 
-const backtestRuns: AnyRecord[] = [
+const backtestRuns: BacktestRunItem[] = [
   {
     id: 'run-momentum-core',
     strategyId: 'momentum-core',
-    status: 'reviewed',
-    stage: 'paper',
+    strategyName: 'Momentum Core',
+    status: 'completed',
+    windowLabel: '30D',
     startedAt: now(),
     completedAt: now(),
+    annualizedReturnPct: 14.2,
+    maxDrawdownPct: 7.8,
+    sharpe: 1.36,
+    winRatePct: 56.4,
+    turnoverPct: 42,
+    summary: 'Baseline engine backtest.',
+    dataSource: 'trading-engine',
   },
 ];
 
-const backtestResults: AnyRecord[] = [
+const backtestResults: BacktestResultRecord[] = [
   {
     id: 'result-momentum-core',
     runId: 'run-momentum-core',
+    workflowRunId: '',
     strategyId: 'momentum-core',
-    status: 'accepted',
-    stage: 'paper',
-    metrics: {
-      totalReturnPct: 14.2,
-      maxDrawdownPct: 7.8,
-      sharpe: 1.36,
-      winRatePct: 56.4,
-    },
+    strategyName: 'Momentum Core',
+    windowLabel: '30D',
+    status: 'completed',
+    stage: 'generated',
+    version: 1,
+    generatedAt: now(),
+    summary: 'Baseline engine backtest.',
+    annualizedReturnPct: 14.2,
+    maxDrawdownPct: 7.8,
+    sharpe: 1.36,
+    winRatePct: 56.4,
+    turnoverPct: 42,
+    benchmarkReturnPct: null,
+    excessReturnPct: null,
+    reviewVerdict: '',
     createdAt: now(),
+    updatedAt: now(),
+    metadata: {},
   },
 ];
 
@@ -212,29 +240,139 @@ export function getBacktestRun(runId = '') {
   return run ? { ok: true, run } : { ok: false, message: 'backtest run not found' };
 }
 
-export function createBacktestRun(payload: AnyRecord = {}) {
-  const strategyId = payload.strategyId || 'momentum-core';
-  const run = {
-    id: `run-${Date.now()}`,
-    strategyId,
-    status: 'completed',
-    stage: 'paper',
-    startedAt: now(),
-    completedAt: now(),
+const backtestWindows: Record<BacktestWindowLabel, number> = {
+  '30D': 30,
+  '90D': 90,
+  '1Y': 365,
+};
+
+function validateBacktestRequest(payload: unknown): BacktestRunRequest | null {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+  const body = payload as Record<string, unknown>;
+  const allowedKeys = new Set(['strategyId', 'windowLabel', 'initialCapital', 'universe']);
+  if (Object.keys(body).some((key) => !allowedKeys.has(key))) return null;
+  if (typeof body.strategyId !== 'string' || body.strategyId.length === 0) return null;
+  if (typeof body.windowLabel !== 'string' || !Object.hasOwn(backtestWindows, body.windowLabel)) {
+    return null;
+  }
+  if (
+    body.initialCapital !== undefined &&
+    (typeof body.initialCapital !== 'number' ||
+      !Number.isFinite(body.initialCapital) ||
+      body.initialCapital <= 0)
+  ) {
+    return null;
+  }
+  if (body.universe !== undefined) {
+    if (
+      !Array.isArray(body.universe) ||
+      body.universe.length === 0 ||
+      body.universe.length > 50 ||
+      new Set(body.universe).size !== body.universe.length ||
+      body.universe.some((symbol) => typeof symbol !== 'string' || !/^[A-Z0-9.-]+$/.test(symbol))
+    ) {
+      return null;
+    }
+  }
+  return body as BacktestRunRequest;
+}
+
+function resolveBacktestDates(windowLabel: BacktestWindowLabel) {
+  const end = new Date();
+  const start = new Date(end);
+  start.setUTCDate(start.getUTCDate() - backtestWindows[windowLabel] + 1);
+  return {
+    startDate: start.toISOString().slice(0, 10),
+    endDate: end.toISOString().slice(0, 10),
   };
-  const result = {
-    id: `result-${Date.now()}`,
-    runId: run.id,
-    strategyId,
-    status: 'generated',
-    stage: 'paper',
-    metrics: payload.metrics || {
-      totalReturnPct: 9.4,
-      maxDrawdownPct: 5.9,
-      sharpe: 1.12,
-      winRatePct: 53.1,
+}
+
+export function createBacktestRun(payload: unknown = {}) {
+  const request = validateBacktestRequest(payload);
+  if (!request) {
+    return {
+      ok: false as const,
+      code: 'INVALID_BACKTEST_REQUEST' as const,
+      message: 'backtest request is invalid',
+    };
+  }
+
+  const strategy = strategies.find((item) => item.id === request.strategyId);
+  if (!strategy) {
+    return {
+      ok: false as const,
+      code: 'STRATEGY_NOT_FOUND' as const,
+      message: 'strategy not found',
+    };
+  }
+
+  const createdAt = now();
+  const runId = `run-${randomUUID()}`;
+  const initialCapital = request.initialCapital ?? 100_000;
+  const universe = request.universe ?? STOCK_UNIVERSE.map((item) => item.symbol);
+  const { startDate, endDate } = resolveBacktestDates(request.windowLabel);
+  const engineResult = runBacktestEngine({
+    strategyId: strategy.id,
+    runId,
+    startDate,
+    endDate,
+    initialCapital,
+    universe,
+    buyThreshold: DEFAULT_ENGINE_CONFIG.buyThreshold,
+    sellThreshold: DEFAULT_ENGINE_CONFIG.sellThreshold,
+    maxPositionWeight: getRiskParameters().maxPositionWeightPct / 100,
+    slippagePct: 0.001,
+    commissionPct: 0.001,
+  });
+  const summary = `Engine backtest completed for ${strategy.name}.`;
+  const run: BacktestRunItem = {
+    id: runId,
+    strategyId: strategy.id,
+    strategyName: strategy.name,
+    status: engineResult.status,
+    windowLabel: request.windowLabel,
+    startedAt: createdAt,
+    completedAt: createdAt,
+    annualizedReturnPct: engineResult.annualizedReturnPct,
+    maxDrawdownPct: engineResult.maxDrawdownPct,
+    sharpe: engineResult.sharpe,
+    winRatePct: engineResult.winRatePct,
+    turnoverPct: engineResult.turnoverPct,
+    summary,
+    createdAt,
+    updatedAt: createdAt,
+    dataSource: 'trading-engine',
+  };
+  const result: BacktestResultRecord = {
+    id: `result-${randomUUID()}`,
+    runId,
+    workflowRunId: '',
+    strategyId: strategy.id,
+    strategyName: strategy.name,
+    windowLabel: request.windowLabel,
+    status: engineResult.status,
+    stage: 'generated',
+    version: 1,
+    generatedAt: createdAt,
+    summary,
+    annualizedReturnPct: engineResult.annualizedReturnPct,
+    maxDrawdownPct: engineResult.maxDrawdownPct,
+    sharpe: engineResult.sharpe,
+    winRatePct: engineResult.winRatePct,
+    turnoverPct: engineResult.turnoverPct,
+    benchmarkReturnPct: null,
+    excessReturnPct: null,
+    reviewVerdict: '',
+    createdAt,
+    updatedAt: createdAt,
+    metadata: {
+      tradeCount: engineResult.tradeCount,
+      equityCurve: engineResult.equityCurve,
+      initialCapital,
+      universe,
+      startDate,
+      endDate,
     },
-    createdAt: now(),
   };
   backtestRuns.unshift(run);
   backtestResults.unshift(result);
@@ -258,7 +396,7 @@ export function getBacktestSummary() {
       runs: backtestRuns.length,
       results: backtestResults.length,
       averageSharpe:
-        backtestResults.reduce((sum, item) => sum + Number(item.metrics?.sharpe || 0), 0) /
+        backtestResults.reduce((sum, item) => sum + item.sharpe, 0) /
         Math.max(backtestResults.length, 1),
     },
   };

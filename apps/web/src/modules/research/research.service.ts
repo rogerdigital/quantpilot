@@ -1,6 +1,7 @@
 import type {
   BacktestRunCreateSnapshot,
   BacktestRunDetailSnapshot,
+  BacktestRunRequest,
   ExecutionCandidateHandoffSnapshot,
   ResearchEvaluationRecord,
   ResearchGovernanceActionRecord,
@@ -27,11 +28,9 @@ export async function fetchResearchGovernanceActions(): Promise<{
   return fetchJson(`${API_PREFIX}/research/governance/actions`);
 }
 
-export async function queueBacktestRun(payload: {
-  strategyId: string;
-  windowLabel?: string;
-  requestedBy?: string;
-}): Promise<BacktestRunCreateSnapshot> {
+export async function queueBacktestRun(
+  payload: BacktestRunRequest
+): Promise<BacktestRunCreateSnapshot> {
   const response = await fetch(`${API_PREFIX}/backtest/runs`, {
     method: 'POST',
     headers: jsonHeaders(),

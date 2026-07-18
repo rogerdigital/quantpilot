@@ -146,9 +146,10 @@ export function getBacktestDetailInspectionConfig(
       },
       {
         label: locale === 'zh' ? '超额收益' : 'Excess return',
-        value: runDetail?.latestResult
-          ? formatPercent(runDetail.latestResult.excessReturnPct)
-          : '--',
+        value:
+          runDetail?.latestResult?.excessReturnPct != null
+            ? formatPercent(runDetail.latestResult.excessReturnPct)
+            : '--',
       },
     ],
     summary:

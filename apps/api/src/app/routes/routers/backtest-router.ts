@@ -63,7 +63,8 @@ export async function handleBacktestRoutes({
     }
     const body = (await readJsonBody(req)) as Record<string, any> | undefined;
     const result = createBacktestRun(body);
-    writeJson(res, result.ok ? 200 : 400, result);
+    const statusCode = result.ok ? 200 : result.code === 'STRATEGY_NOT_FOUND' ? 404 : 400;
+    writeJson(res, statusCode, result);
     return true;
   }
 

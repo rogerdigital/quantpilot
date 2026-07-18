@@ -701,15 +701,29 @@ describe('research panel primitives', () => {
         item={strategy}
         canQueueBacktest
         submittingStrategyId=""
+        failedStrategyId=""
         formatPercent={(value) => `${value.toFixed(1)}%`}
         onQueue={() => undefined}
       />
     );
 
     expect(html).toContain('Momentum');
-    expect(html).toContain('Queue Backtest');
+    expect(html).toContain('Run Backtest');
     expect(html).toContain('6.4%');
     expect(html).toContain('candidate');
+
+    const retryHtml = renderToStaticMarkup(
+      <BacktestCandidateStrategyRow
+        locale="en"
+        item={strategy}
+        canQueueBacktest
+        submittingStrategyId=""
+        failedStrategyId="strategy-1"
+        formatPercent={(value) => `${value.toFixed(1)}%`}
+        onQueue={() => undefined}
+      />
+    );
+    expect(retryHtml).toContain('Retry Backtest');
   });
 
   it('renders strategy catalog row promote and archive actions', () => {
