@@ -262,11 +262,18 @@ function isValidStrategyWrite(payload: unknown): payload is Record<string, unkno
   }
   if (typeof body.score === 'number' && (body.score < 0 || body.score > 100)) return false;
   if (
+    typeof body.expectedReturnPct === 'number' &&
+    (body.expectedReturnPct < -100 || body.expectedReturnPct > 1000)
+  ) {
+    return false;
+  }
+  if (
     typeof body.maxDrawdownPct === 'number' &&
     (body.maxDrawdownPct < 0 || body.maxDrawdownPct > 100)
   ) {
     return false;
   }
+  if (typeof body.sharpe === 'number' && (body.sharpe < -20 || body.sharpe > 20)) return false;
   return true;
 }
 

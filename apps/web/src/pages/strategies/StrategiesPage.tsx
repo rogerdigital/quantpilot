@@ -20,7 +20,7 @@ import {
   InspectionStatus,
 } from '../console/components/InspectionPanels.tsx';
 
-type StrategyForm = {
+export type StrategyForm = {
   name: string;
   family: string;
   timeframe: string;
@@ -32,6 +32,23 @@ type StrategyForm = {
   sharpe: string;
   summary: string;
 };
+
+type NumericStrategyField = 'score' | 'expectedReturnPct' | 'maxDrawdownPct' | 'sharpe';
+
+const strategyNumberRanges: Record<NumericStrategyField, { min: number; max: number }> = {
+  score: { min: 0, max: 100 },
+  expectedReturnPct: { min: -100, max: 1000 },
+  maxDrawdownPct: { min: 0, max: 100 },
+  sharpe: { min: -20, max: 20 },
+};
+
+function hasNumericError(form: StrategyForm, field: NumericStrategyField) {
+  const value = form[field];
+  if (!value.trim() || !Number.isFinite(Number(value))) return true;
+  const parsed = Number(value);
+  const range = strategyNumberRanges[field];
+  return parsed < range.min || parsed > range.max;
+}
 
 const emptyForm: StrategyForm = {
   name: '',
@@ -72,7 +89,14 @@ export function parseStrategyForm(form: StrategyForm) {
   const maxDrawdownPct = Number(form.maxDrawdownPct);
   const sharpe = Number(form.sharpe);
   if (![score, expectedReturnPct, maxDrawdownPct, sharpe].every(Number.isFinite)) return null;
-  if (score < 0 || score > 100 || maxDrawdownPct < 0 || maxDrawdownPct > 100) return null;
+  if (
+    hasNumericError(form, 'score') ||
+    hasNumericError(form, 'expectedReturnPct') ||
+    hasNumericError(form, 'maxDrawdownPct') ||
+    hasNumericError(form, 'sharpe')
+  ) {
+    return null;
+  }
   return {
     name: form.name.trim(),
     family: form.family.trim(),
@@ -96,7 +120,7 @@ function StrategiesPage() {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
   const [form, setForm] = useState<StrategyForm>(emptyForm);
-  const { data, loading, error } = useResearchWorkspaceData({ refreshKey });
+  const { data, loading, error, retry } = useResearchWorkspaceData({ refreshKey });
   const strategies = data?.strategies ?? [];
   const { selectedId, setSelectedId } = useSyncedQuerySelection({
     itemIds: strategies.map((strategy) => strategy.id),
@@ -109,6 +133,7 @@ function StrategiesPage() {
     strategies.find((strategy) => strategy.id === selectedId) ?? strategies[0] ?? null;
   const selectedRuns = data?.runs.filter((run) => run.strategyId === selectedStrategy?.id) ?? [];
   const canWrite = hasPermission('strategy:write');
+  const parsedForm = parseStrategyForm(form);
 
   useEffect(() => {
     setForm(toForm(selectedStrategy));
@@ -184,7 +209,14 @@ function StrategiesPage() {
           {loading ? (
             <InspectionStatus>{locale === 'zh' ? '加载中…' : 'Loading…'}</InspectionStatus>
           ) : null}
-          {!loading && error ? <InspectionStatus>{error}</InspectionStatus> : null}
+          {!loading && error ? (
+            <InspectionStatus>
+              {error}{' '}
+              <button type="button" className="inline-action" onClick={retry}>
+                {locale === 'zh' ? '重试' : 'Retry'}
+              </button>
+            </InspectionStatus>
+          ) : null}
           {!loading && !error && !strategies.length ? (
             <InspectionEmpty>
               {locale === 'zh' ? '暂无策略。' : 'No strategies available.'}
@@ -251,17 +283,6 @@ function StrategiesPage() {
                   { label: locale === 'zh' ? '回测次数' : 'Runs', value: selectedRuns.length },
                 ]}
               />
-              <div className="settings-actions">
-                <button
-                  type="button"
-                  className="inline-action inline-action-approve"
-                  onClick={() =>
-                    navigate(`/backtest?strategy=${encodeURIComponent(selectedStrategy.id)}`)
-                  }
-                >
-                  {locale === 'zh' ? '打开回测' : 'Open Backtest'}
-                </button>
-              </div>
             </div>
           )}
         </InspectionPanel>
@@ -340,38 +361,82 @@ function StrategiesPage() {
                 <label className="settings-field">
                   <span>{locale === 'zh' ? '评分' : 'Score'}</span>
                   <input
-                    inputMode="decimal"
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="1"
+                    aria-invalid={hasNumericError(form, 'score')}
                     disabled={!canWrite || saving}
                     value={form.score}
                     onChange={(event) => updateForm('score', event.target.value)}
                   />
+                  {hasNumericError(form, 'score') ? (
+                    <div className="status-copy">
+                      {locale === 'zh'
+                        ? '请输入 0–100 之间的评分。'
+                        : 'Enter a score from 0 to 100.'}
+                    </div>
+                  ) : null}
                 </label>
                 <label className="settings-field">
                   <span>{locale === 'zh' ? '预期收益 %' : 'Expected Return %'}</span>
                   <input
-                    inputMode="decimal"
+                    type="number"
+                    min="-100"
+                    max="1000"
+                    step="0.1"
+                    aria-invalid={hasNumericError(form, 'expectedReturnPct')}
                     disabled={!canWrite || saving}
                     value={form.expectedReturnPct}
                     onChange={(event) => updateForm('expectedReturnPct', event.target.value)}
                   />
+                  {hasNumericError(form, 'expectedReturnPct') ? (
+                    <div className="status-copy">
+                      {locale === 'zh'
+                        ? '请输入 -100–1000 之间的预期收益。'
+                        : 'Enter an expected return from -100 to 1000.'}
+                    </div>
+                  ) : null}
                 </label>
                 <label className="settings-field">
                   <span>{locale === 'zh' ? '最大回撤 %' : 'Max Drawdown %'}</span>
                   <input
-                    inputMode="decimal"
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="0.1"
+                    aria-invalid={hasNumericError(form, 'maxDrawdownPct')}
                     disabled={!canWrite || saving}
                     value={form.maxDrawdownPct}
                     onChange={(event) => updateForm('maxDrawdownPct', event.target.value)}
                   />
+                  {hasNumericError(form, 'maxDrawdownPct') ? (
+                    <div className="status-copy">
+                      {locale === 'zh'
+                        ? '请输入 0–100 之间的最大回撤。'
+                        : 'Enter a maximum drawdown from 0 to 100.'}
+                    </div>
+                  ) : null}
                 </label>
                 <label className="settings-field">
                   <span>Sharpe</span>
                   <input
-                    inputMode="decimal"
+                    type="number"
+                    min="-20"
+                    max="20"
+                    step="0.01"
+                    aria-invalid={hasNumericError(form, 'sharpe')}
                     disabled={!canWrite || saving}
                     value={form.sharpe}
                     onChange={(event) => updateForm('sharpe', event.target.value)}
                   />
+                  {hasNumericError(form, 'sharpe') ? (
+                    <div className="status-copy">
+                      {locale === 'zh'
+                        ? '请输入 -20–20 之间的 Sharpe。'
+                        : 'Enter a Sharpe ratio from -20 to 20.'}
+                    </div>
+                  ) : null}
                 </label>
                 <label className="settings-field settings-field-wide">
                   <span>{locale === 'zh' ? '摘要' : 'Summary'}</span>
@@ -386,7 +451,7 @@ function StrategiesPage() {
                 <button
                   type="button"
                   className="settings-button"
-                  disabled={!canWrite || saving}
+                  disabled={!canWrite || saving || !parsedForm}
                   onClick={handleSave}
                 >
                   {saving
@@ -412,6 +477,36 @@ function StrategiesPage() {
             </>
           )}
         </article>
+        <InspectionPanel
+          title={locale === 'zh' ? '回测入口' : 'Backtest Entry'}
+          copy={
+            locale === 'zh'
+              ? '带着已选策略进入回测中心，继续核心研究闭环。'
+              : 'Carry the selected strategy into the backtest center to continue the core research loop.'
+          }
+          badge={selectedStrategy ? 'READY' : '--'}
+        >
+          {!selectedStrategy ? (
+            <InspectionEmpty>
+              {locale === 'zh' ? '请先选择策略。' : 'Select a strategy first.'}
+            </InspectionEmpty>
+          ) : (
+            <div className="focus-list">
+              <InspectionStatus>{selectedStrategy.name}</InspectionStatus>
+              <div className="settings-actions">
+                <button
+                  type="button"
+                  className="inline-action inline-action-approve"
+                  onClick={() =>
+                    navigate(`/backtest?strategy=${encodeURIComponent(selectedStrategy.id)}`)
+                  }
+                >
+                  {locale === 'zh' ? '打开回测' : 'Open Backtest'}
+                </button>
+              </div>
+            </div>
+          )}
+        </InspectionPanel>
       </section>
     </>
   );

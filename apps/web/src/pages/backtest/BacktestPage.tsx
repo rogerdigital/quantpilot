@@ -1,4 +1,4 @@
-import type { BacktestWindowLabel } from '@shared-types/trading.ts';
+import type { BacktestRunItem, BacktestWindowLabel } from '@shared-types/trading.ts';
 import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { SectionHeader, TopMeta } from '../../components/layout/ConsoleChrome.tsx';
@@ -23,6 +23,13 @@ import {
 
 const WINDOW_PRESETS: BacktestWindowLabel[] = ['30D', '90D', '1Y'];
 
+export function orderRunsForStrategy(runs: BacktestRunItem[], strategyId: string) {
+  return [
+    ...runs.filter((run) => run.strategyId === strategyId),
+    ...runs.filter((run) => run.strategyId !== strategyId),
+  ];
+}
+
 function formatDateTime(value: string | undefined, locale: 'zh' | 'en') {
   if (!value) return '--';
   const date = new Date(value);
@@ -42,21 +49,23 @@ function BacktestPage() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [message, setMessage] = useState('');
-  const { data, loading, error } = useResearchWorkspaceData({ refreshKey });
+  const { data, loading, error, retry } = useResearchWorkspaceData({ refreshKey });
   const strategies = data?.strategies ?? [];
   const runs = data?.runs ?? [];
   const results = data?.results ?? [];
   const effectiveStrategyId = strategies.some((strategy) => strategy.id === selectedStrategyId)
     ? selectedStrategyId
     : (strategies[0]?.id ?? '');
+  const orderedRuns = orderRunsForStrategy(runs, effectiveStrategyId);
+  const requestedRunId = searchParams.get('run') ?? '';
   const { selectedId: selectedRunId, setSelectedId: setSelectedRunId } = useSyncedQuerySelection({
-    itemIds: runs.map((run) => run.id),
+    itemIds: orderedRuns.map((run) => run.id),
     queryKey: 'run',
-    requestedId: searchParams.get('run') ?? '',
+    requestedId: requestedRunId,
     searchParams,
     setSearchParams,
   });
-  const selectedRun = runs.find((run) => run.id === selectedRunId) ?? runs[0] ?? null;
+  const selectedRun = runs.find((run) => run.id === selectedRunId) ?? orderedRuns[0] ?? null;
   const selectedResult =
     results.find((result) => result.runId === selectedRun?.id) ??
     results.find((result) => result.strategyId === selectedRun?.strategyId) ??
@@ -198,7 +207,14 @@ function BacktestPage() {
           {loading ? (
             <InspectionStatus>{locale === 'zh' ? '加载中…' : 'Loading…'}</InspectionStatus>
           ) : null}
-          {!loading && error ? <InspectionStatus>{error}</InspectionStatus> : null}
+          {!loading && error ? (
+            <InspectionStatus>
+              {error}{' '}
+              <button type="button" className="inline-action" onClick={retry}>
+                {locale === 'zh' ? '重试' : 'Retry'}
+              </button>
+            </InspectionStatus>
+          ) : null}
           {!loading && !error && !runs.length ? (
             <InspectionEmpty>
               {locale === 'zh' ? '暂无回测记录。' : 'No backtest runs yet.'}
@@ -282,6 +298,26 @@ function BacktestPage() {
                   },
                 ]}
               />
+            </div>
+          )}
+        </InspectionPanel>
+
+        <InspectionPanel
+          title={locale === 'zh' ? '返回策略' : 'Strategy Return'}
+          copy={
+            locale === 'zh'
+              ? '返回本次回测对应的策略，继续调整研究参数。'
+              : 'Return to the strategy behind this run to continue research adjustments.'
+          }
+          badge={selectedRun ? 'READY' : '--'}
+        >
+          {!selectedRun ? (
+            <InspectionEmpty>
+              {locale === 'zh' ? '请先选择回测记录。' : 'Select a run first.'}
+            </InspectionEmpty>
+          ) : (
+            <div className="focus-list">
+              <InspectionStatus>{selectedRun.strategyName}</InspectionStatus>
               <div className="settings-actions">
                 <button
                   type="button"

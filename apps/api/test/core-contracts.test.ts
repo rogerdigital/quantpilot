@@ -479,7 +479,9 @@ test('strategy writes reject invalid values without mutating the catalog', async
   const before = await invokeGatewayRoute(handler, { path: '/api/v1/strategy/catalog' });
   const invalidBodies = [
     { id: 'invalid-score', score: '70' },
+    { id: 'invalid-return', expectedReturnPct: 1001 },
     { id: 'invalid-drawdown', maxDrawdownPct: 101 },
+    { id: 'invalid-sharpe', sharpe: 21 },
     { id: 'invalid-status', status: 'approved' },
     { id: 'invalid-string', name: '' },
     { id: 'invalid-field', unexpected: true },
