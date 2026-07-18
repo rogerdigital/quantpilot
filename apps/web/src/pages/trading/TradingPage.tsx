@@ -29,6 +29,8 @@ import {
   chartTimeframeBtn,
   chartTimeframeBtnActive,
   chartToolbar,
+  compactSymbolPicker,
+  compactSymbolSelect,
   orderTypeTab,
   orderTypeTabActive,
   orderTypeTabs,
@@ -65,7 +67,7 @@ export function TradingPage() {
   const { locale } = useLocale();
 
   const [selectedSymbol, setSelectedSymbol] = useState<string>(
-    () => state.stockStates[0]?.symbol ?? 'SPY'
+    () => state.stockStates[0]?.symbol ?? ''
   );
   const [timeframe, setTimeframe] = useState<Timeframe>('1D');
   const [orderType, setOrderType] = useState<OrderType>('limit');
@@ -241,6 +243,24 @@ export function TradingPage() {
 
         {/* Chart */}
         <div className={chartPanel}>
+          <label className={compactSymbolPicker}>
+            <span>{locale === 'zh' ? '选择标的' : 'Select symbol'}</span>
+            <select
+              className={compactSymbolSelect}
+              value={selectedSymbol}
+              disabled={state.stockStates.length === 0}
+              onChange={(event) => setSelectedSymbol(event.target.value)}
+            >
+              {state.stockStates.length === 0 ? (
+                <option value="">{locale === 'zh' ? '无标的' : 'No symbols'}</option>
+              ) : null}
+              {state.stockStates.map((stock) => (
+                <option key={stock.symbol} value={stock.symbol}>
+                  {stock.symbol} · {stock.name}
+                </option>
+              ))}
+            </select>
+          </label>
           <div className={chartPanelHead}>
             <div style={{ display: 'grid', gap: '6px' }}>
               <div

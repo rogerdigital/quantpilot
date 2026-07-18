@@ -1,3 +1,6 @@
+// @vitest-environment jsdom
+
+import { fireEvent, render, screen } from '@testing-library/react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -268,6 +271,18 @@ describe('UI workflow polish', () => {
     expect(html).toContain('data-trading-decision-strip="true"');
     expect(html).toContain('风险预检');
     expect(html).not.toContain('今日信号');
+  });
+
+  it('keeps symbol selection available when the watchlist is hidden', () => {
+    render(<TradingPage />);
+
+    const symbolSelect = screen.getByRole('combobox', { name: '选择标的' });
+    expect(symbolSelect).toHaveValue('AAPL');
+
+    fireEvent.change(symbolSelect, { target: { value: 'MSFT' } });
+
+    expect(symbolSelect).toHaveValue('MSFT');
+    expect(screen.getByPlaceholderText('390.00')).toBeInTheDocument();
   });
 
   it('never reports trading allowed while the kill switch is active', () => {
