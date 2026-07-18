@@ -8,6 +8,7 @@ import type {
   ExecutionLedgerEntry,
   ExecutionPlanRecord,
   RiskWorkbenchResponse,
+  StrategyCatalogItem,
 } from '../../../../../packages/shared-types/src/trading.ts';
 import { runBacktestEngine } from '../../../../../packages/trading-engine/src/backtest/engine.js';
 import {
@@ -60,27 +61,35 @@ type ExecutionCandidateAssessment =
       summary: string;
     };
 
-const strategies: AnyRecord[] = [
+const strategies: StrategyCatalogItem[] = [
   {
     id: 'momentum-core',
     name: 'Momentum Core',
     family: 'trend',
+    timeframe: '1D',
+    universe: 'US large cap',
     status: 'paper',
     score: 78,
     expectedReturnPct: 12.4,
     maxDrawdownPct: 8.6,
     sharpe: 1.42,
+    summary: 'Daily trend-following strategy for liquid US large-cap equities.',
+    dataSource: 'local-catalog',
     updatedAt: now(),
   },
   {
     id: 'mean-reversion-core',
     name: 'Mean Reversion Core',
     family: 'mean-reversion',
+    timeframe: '1D',
+    universe: 'US large cap',
     status: 'draft',
     score: 69,
     expectedReturnPct: 8.8,
     maxDrawdownPct: 6.1,
     sharpe: 1.18,
+    summary: 'Daily mean-reversion research baseline for liquid US large-cap equities.',
+    dataSource: 'local-catalog',
     updatedAt: now(),
   },
 ];
@@ -204,23 +213,110 @@ export function getStrategy(strategyId: string) {
   };
 }
 
-export function saveStrategy(payload: AnyRecord = {}) {
-  const id = payload.id || `strategy-${Date.now()}`;
+const strategyStatuses = new Set<StrategyCatalogItem['status']>([
+  'draft',
+  'researching',
+  'candidate',
+  'paper',
+  'live',
+  'archived',
+]);
+
+const strategyWriteFields = new Set([
+  'id',
+  'name',
+  'family',
+  'timeframe',
+  'universe',
+  'status',
+  'score',
+  'expectedReturnPct',
+  'maxDrawdownPct',
+  'sharpe',
+  'summary',
+]);
+
+function isNonEmptyString(value: unknown) {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function isFiniteNumber(value: unknown) {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function isValidStrategyWrite(payload: unknown): payload is Record<string, unknown> {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return false;
+  const body = payload as Record<string, unknown>;
+  if (Object.keys(body).some((key) => !strategyWriteFields.has(key))) return false;
+  for (const field of ['id', 'name', 'family', 'timeframe', 'universe', 'summary']) {
+    if (body[field] !== undefined && !isNonEmptyString(body[field])) return false;
+  }
+  if (
+    body.status !== undefined &&
+    !strategyStatuses.has(body.status as StrategyCatalogItem['status'])
+  ) {
+    return false;
+  }
+  for (const field of ['score', 'expectedReturnPct', 'maxDrawdownPct', 'sharpe']) {
+    if (body[field] !== undefined && !isFiniteNumber(body[field])) return false;
+  }
+  if (typeof body.score === 'number' && (body.score < 0 || body.score > 100)) return false;
+  if (
+    typeof body.maxDrawdownPct === 'number' &&
+    (body.maxDrawdownPct < 0 || body.maxDrawdownPct > 100)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export function saveStrategy(payload: unknown = {}) {
+  if (!isValidStrategyWrite(payload)) {
+    return {
+      ok: false as const,
+      code: 'INVALID_STRATEGY_REQUEST',
+      message: 'strategy payload is invalid',
+    };
+  }
+  const id = typeof payload.id === 'string' ? payload.id.trim() : `strategy-${randomUUID()}`;
   const existing = strategies.find((item) => item.id === id);
-  const next = {
+  const next: StrategyCatalogItem = {
     id,
-    name: payload.name || existing?.name || 'Untitled Strategy',
-    family: payload.family || existing?.family || 'custom',
-    status: payload.status || existing?.status || 'draft',
-    score: Number(payload.score ?? existing?.score ?? 50),
-    expectedReturnPct: Number(payload.expectedReturnPct ?? existing?.expectedReturnPct ?? 0),
-    maxDrawdownPct: Number(payload.maxDrawdownPct ?? existing?.maxDrawdownPct ?? 0),
-    sharpe: Number(payload.sharpe ?? existing?.sharpe ?? 0),
+    name:
+      typeof payload.name === 'string'
+        ? payload.name.trim()
+        : (existing?.name ?? 'Untitled Strategy'),
+    family:
+      typeof payload.family === 'string' ? payload.family.trim() : (existing?.family ?? 'custom'),
+    timeframe:
+      typeof payload.timeframe === 'string'
+        ? payload.timeframe.trim()
+        : (existing?.timeframe ?? '1D'),
+    universe:
+      typeof payload.universe === 'string'
+        ? payload.universe.trim()
+        : (existing?.universe ?? 'US large cap'),
+    status:
+      (payload.status as StrategyCatalogItem['status'] | undefined) ?? existing?.status ?? 'draft',
+    score: (payload.score as number | undefined) ?? existing?.score ?? 50,
+    expectedReturnPct:
+      (payload.expectedReturnPct as number | undefined) ?? existing?.expectedReturnPct ?? 0,
+    maxDrawdownPct: (payload.maxDrawdownPct as number | undefined) ?? existing?.maxDrawdownPct ?? 0,
+    sharpe: (payload.sharpe as number | undefined) ?? existing?.sharpe ?? 0,
+    summary:
+      typeof payload.summary === 'string'
+        ? payload.summary.trim()
+        : (existing?.summary ?? 'Local strategy research entry.'),
+    baseline: existing?.baseline,
+    champion: existing?.champion,
+    baselineUpdatedAt: existing?.baselineUpdatedAt,
+    championUpdatedAt: existing?.championUpdatedAt,
+    dataSource: existing?.dataSource ?? 'local-catalog',
     updatedAt: now(),
   };
   if (existing) Object.assign(existing, next);
   else strategies.unshift(next);
-  return { ok: true, strategy: next };
+  return { ok: true as const, strategy: next };
 }
 
 export function promoteStrategy(strategyId: string, payload: AnyRecord = {}) {

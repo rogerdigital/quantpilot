@@ -403,6 +403,102 @@ test('backtest runs are computed by the engine from a narrow server-owned contra
   assert.equal(response.json.result.excessReturnPct, null);
 });
 
+test('research core endpoints expose narrow list contracts and no legacy hub', async () => {
+  const [catalog, runs, results, legacyHub] = await Promise.all([
+    invokeGatewayRoute(handler, { path: '/api/v1/strategy/catalog' }),
+    invokeGatewayRoute(handler, { path: '/api/v1/backtest/runs' }),
+    invokeGatewayRoute(handler, { path: '/api/v1/backtest/results' }),
+    invokeGatewayRoute(handler, { path: '/api/v1/research/hub' }),
+  ]);
+
+  assert.equal(catalog.statusCode, 200);
+  assert.equal(runs.statusCode, 200);
+  assert.equal(results.statusCode, 200);
+  assert.ok(Array.isArray(catalog.json.strategies));
+  assert.ok(Array.isArray(runs.json.runs));
+  assert.ok(Array.isArray(results.json.results));
+  assert.equal(legacyHub.statusCode, 404);
+
+  for (const strategy of catalog.json.strategies) {
+    for (const field of ['id', 'name', 'family', 'timeframe', 'universe', 'status', 'summary']) {
+      assert.equal(typeof strategy[field], 'string', `${strategy.id}.${field}`);
+      assert.ok(strategy[field].length > 0, `${strategy.id}.${field}`);
+    }
+    for (const field of ['score', 'expectedReturnPct', 'maxDrawdownPct', 'sharpe']) {
+      assert.ok(Number.isFinite(strategy[field]), `${strategy.id}.${field}`);
+    }
+  }
+});
+
+test('strategy updates preserve the complete catalog contract', async () => {
+  const id = `contract-strategy-${Date.now()}`;
+  const created = await invokeGatewayRoute(handler, {
+    method: 'POST',
+    path: '/api/v1/strategy/catalog',
+    body: {
+      id,
+      name: 'Contract Strategy',
+      family: 'trend',
+      timeframe: '1D',
+      universe: 'US large cap',
+      status: 'researching',
+      score: 72,
+      expectedReturnPct: 9.4,
+      maxDrawdownPct: 7.1,
+      sharpe: 1.25,
+      summary: 'Tests the complete strategy catalog contract.',
+    },
+  });
+  assert.equal(created.statusCode, 200);
+
+  const updated = await invokeGatewayRoute(handler, {
+    method: 'POST',
+    path: '/api/v1/strategy/catalog',
+    body: { id, score: 81 },
+  });
+  assert.equal(updated.statusCode, 200);
+  assert.deepEqual(
+    {
+      name: updated.json.strategy.name,
+      timeframe: updated.json.strategy.timeframe,
+      universe: updated.json.strategy.universe,
+      summary: updated.json.strategy.summary,
+      score: updated.json.strategy.score,
+    },
+    {
+      name: 'Contract Strategy',
+      timeframe: '1D',
+      universe: 'US large cap',
+      summary: 'Tests the complete strategy catalog contract.',
+      score: 81,
+    }
+  );
+});
+
+test('strategy writes reject invalid values without mutating the catalog', async () => {
+  const before = await invokeGatewayRoute(handler, { path: '/api/v1/strategy/catalog' });
+  const invalidBodies = [
+    { id: 'invalid-score', score: '70' },
+    { id: 'invalid-drawdown', maxDrawdownPct: 101 },
+    { id: 'invalid-status', status: 'approved' },
+    { id: 'invalid-string', name: '' },
+    { id: 'invalid-field', unexpected: true },
+  ];
+
+  for (const body of invalidBodies) {
+    const response = await invokeGatewayRoute(handler, {
+      method: 'POST',
+      path: '/api/v1/strategy/catalog',
+      body,
+    });
+    assert.equal(response.statusCode, 400, JSON.stringify(body));
+    assert.equal(response.json.code, 'INVALID_STRATEGY_REQUEST');
+  }
+
+  const after = await invokeGatewayRoute(handler, { path: '/api/v1/strategy/catalog' });
+  assert.equal(after.json.strategies.length, before.json.strategies.length);
+});
+
 test('backtest run requests reject forged metrics and invalid parameters', async () => {
   const runsBefore = await invokeGatewayRoute(handler, { path: '/api/v1/backtest/runs' });
   const resultsBefore = await invokeGatewayRoute(handler, { path: '/api/v1/backtest/results' });
