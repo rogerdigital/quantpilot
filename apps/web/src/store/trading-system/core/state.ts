@@ -10,7 +10,7 @@ function initialState(): TradingState {
     mode: 'autopilot',
     toggles: {
       autoTrade: true,
-      liveTrade: true,
+      liveTrade: false,
       riskGuard: true,
       manualApproval: true,
     },
@@ -26,13 +26,13 @@ function initialState(): TradingState {
       marketData: {
         provider: runtimeConfig.marketDataProvider,
         label: '',
-        connected: true,
+        connected: false,
         message: '',
       },
       broker: {
         provider: runtimeConfig.brokerProvider,
         label: '',
-        connected: true,
+        connected: false,
         message: '',
       },
     },
@@ -43,10 +43,7 @@ function initialState(): TradingState {
         NVDA: { shares: 12, avgCost: 801.2 },
         JPM: { shares: 26, avgCost: 186.7 },
       }),
-      live: createAccount('live', 'Live Account', 80000, {
-        MSFT: { shares: 18, avgCost: 401.5 },
-        AMZN: { shares: 24, avgCost: 171.1 },
-      }),
+      live: createAccount('live', 'Live Account', 80000, {}),
     },
     approvalQueue: [],
     pendingLiveIntents: [],
@@ -78,8 +75,8 @@ export function createInitialState(providers: {
   logEvent(
     base,
     'info',
-    'System Started',
-    'The trading engine finished universe initialization and account loading.'
+    'System Starting',
+    'Waiting for the first successful market and broker synchronization.'
   );
   return base;
 }

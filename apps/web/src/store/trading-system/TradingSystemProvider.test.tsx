@@ -1,4 +1,7 @@
-import type { OperatorSession, TradingState } from '@shared-types/trading.ts';
+// @vitest-environment jsdom
+
+import type { OperatorSession } from '@shared-types/trading.ts';
+import { render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TradingSystemProvider, useTradingSystem } from './TradingSystemProvider.tsx';
 
@@ -8,12 +11,12 @@ import { TradingSystemProvider, useTradingSystem } from './TradingSystemProvider
 
 const mockFetchOperatorSession = vi.fn();
 const mockReportOperatorAction = vi.fn();
-const mockRunStateCycle = vi.fn();
+const mockGetQuotePatch = vi.fn();
+const mockSyncState = vi.fn();
 
 vi.mock('../../app/api/controlPlane.ts', () => ({
   fetchOperatorSession: (...args: unknown[]) => mockFetchOperatorSession(...args),
   reportOperatorAction: (...args: unknown[]) => mockReportOperatorAction(...args),
-  runStateCycle: (...args: unknown[]) => mockRunStateCycle(...args),
 }));
 
 vi.mock('../../app/config/runtime.ts', () => ({
@@ -33,7 +36,7 @@ vi.mock('../../app/providers/broker.ts', () => ({
     label: 'Test Broker',
     supportsRemoteExecution: false,
     submitOrders: vi.fn(),
-    syncState: vi.fn(),
+    syncState: (...args: unknown[]) => mockSyncState(...args),
     cancelOrder: vi.fn(),
   }),
 }));
@@ -42,7 +45,7 @@ vi.mock('../../app/providers/marketData.ts', () => ({
   createMarketDataProvider: () => ({
     id: 'simulated',
     label: 'Test Market Data',
-    getQuotePatch: vi.fn(),
+    getQuotePatch: (...args: unknown[]) => mockGetQuotePatch(...args),
   }),
 }));
 
@@ -88,8 +91,20 @@ describe('TradingSystemProvider', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockFetchOperatorSession.mockResolvedValue(null);
-    mockRunStateCycle.mockResolvedValue(null);
     mockReportOperatorAction.mockResolvedValue({ ok: true });
+    mockGetQuotePatch.mockResolvedValue({
+      connected: true,
+      fallback: false,
+      message: 'market ready',
+      quotes: [],
+    });
+    mockSyncState.mockResolvedValue({
+      connected: true,
+      message: 'broker ready',
+      orders: [],
+      account: null,
+      positions: [],
+    });
   });
 
   it('exports TradingSystemProvider as a function component', () => {
@@ -108,7 +123,7 @@ describe('TradingSystemProvider', () => {
   // Permission logic (tested via function signature, not DOM rendering)
   // -----------------------------------------------------------------------
 
-  describe('mock setup verification', () => {
+  describe('provider cycle', () => {
     it('fetchOperatorSession mock is callable', async () => {
       const session = makeSession();
       mockFetchOperatorSession.mockResolvedValue(session);
@@ -116,11 +131,104 @@ describe('TradingSystemProvider', () => {
       expect(result).toEqual(session);
     });
 
-    it('runStateCycle mock is callable', async () => {
-      const state = { mode: 'autopilot' };
-      mockRunStateCycle.mockResolvedValue({ state });
-      const result = await mockRunStateCycle({});
-      expect(result.state.mode).toBe('autopilot');
+    it('advances the first cycle through the configured providers', async () => {
+      function Probe() {
+        const { state } = useTradingSystem();
+        return (
+          <div>
+            <span data-testid="cycle">{state.cycle}</span>
+            <span data-testid="engine">{state.engineStatus}</span>
+            <span data-testid="clock">{state.marketClock}</span>
+            <span data-testid="market-connected">
+              {String(state.integrationStatus.marketData.connected)}
+            </span>
+            <span data-testid="broker-connected">
+              {String(state.integrationStatus.broker.connected)}
+            </span>
+          </div>
+        );
+      }
+
+      render(
+        <TradingSystemProvider>
+          <Probe />
+        </TradingSystemProvider>
+      );
+
+      await waitFor(() => expect(screen.getByTestId('cycle').textContent).toBe('1'));
+      expect(screen.getByTestId('engine').textContent).not.toBe('BOOTING');
+      expect(screen.getByTestId('clock').textContent).not.toBe('');
+      expect(screen.getByTestId('market-connected').textContent).toBe('true');
+      expect(screen.getByTestId('broker-connected').textContent).toBe('true');
+      expect(mockGetQuotePatch).toHaveBeenCalledTimes(1);
+      expect(mockSyncState).toHaveBeenCalledTimes(1);
+    });
+
+    it('starts disconnected with live trading and holdings disabled', () => {
+      mockGetQuotePatch.mockReturnValue(new Promise(() => undefined));
+
+      function InitialProbe() {
+        const { state } = useTradingSystem();
+        return (
+          <div>
+            <span data-testid="initial-engine">{state.engineStatus}</span>
+            <span data-testid="initial-live-trade">{String(state.toggles.liveTrade)}</span>
+            <span data-testid="initial-market">
+              {String(state.integrationStatus.marketData.connected)}
+            </span>
+            <span data-testid="initial-broker">
+              {String(state.integrationStatus.broker.connected)}
+            </span>
+            <span data-testid="initial-live-holdings">
+              {Object.keys(state.accounts.live.holdings).length}
+            </span>
+          </div>
+        );
+      }
+
+      render(
+        <TradingSystemProvider>
+          <InitialProbe />
+        </TradingSystemProvider>
+      );
+
+      expect(screen.getByTestId('initial-engine').textContent).toBe('BOOTING');
+      expect(screen.getByTestId('initial-live-trade').textContent).toBe('false');
+      expect(screen.getByTestId('initial-market').textContent).toBe('false');
+      expect(screen.getByTestId('initial-broker').textContent).toBe('false');
+      expect(screen.getByTestId('initial-live-holdings').textContent).toBe('0');
+    });
+
+    it('surfaces provider failures without claiming a connection', async () => {
+      mockGetQuotePatch.mockRejectedValue(new Error('market unavailable'));
+
+      function FailureProbe() {
+        const { state } = useTradingSystem();
+        return (
+          <div>
+            <span data-testid="failure-engine">{state.engineStatus}</span>
+            <span data-testid="failure-market">
+              {String(state.integrationStatus.marketData.connected)}
+            </span>
+            <span data-testid="failure-broker">
+              {String(state.integrationStatus.broker.connected)}
+            </span>
+          </div>
+        );
+      }
+
+      render(
+        <TradingSystemProvider>
+          <FailureProbe />
+        </TradingSystemProvider>
+      );
+
+      await waitFor(() =>
+        expect(screen.getByTestId('failure-engine').textContent).toBe('DEGRADED')
+      );
+      expect(screen.getByTestId('failure-market').textContent).toBe('false');
+      expect(screen.getByTestId('failure-broker').textContent).toBe('false');
+      expect(mockSyncState).not.toHaveBeenCalled();
     });
   });
 

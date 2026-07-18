@@ -1,12 +1,14 @@
 import type { BrokerProvider, MarketDataProvider, TradingState } from '@shared-types/trading.ts';
 import { advanceLocalState as sharedAdvanceLocalState } from '../../../../../../packages/trading-engine/src/runtime.js';
+import { applyBrokerSnapshot } from './execution.ts';
+import { cloneState, logEvent } from './shared.ts';
 
 export async function advanceState(
   previousState: TradingState,
   providers: { marketData: MarketDataProvider; broker: BrokerProvider }
 ): Promise<TradingState> {
   const marketSnapshot = await providers.marketData.getQuotePatch(previousState.stockStates);
-  return sharedAdvanceLocalState(previousState, {
+  const nextState = sharedAdvanceLocalState(previousState, {
     marketSnapshot: {
       label: providers.marketData.label,
       connected: marketSnapshot.connected,
@@ -15,4 +17,29 @@ export async function advanceState(
     },
     brokerSupportsRemoteExecution: providers.broker.supportsRemoteExecution,
   });
+  const brokerSnapshot = await providers.broker.syncState({ state: nextState });
+  nextState.integrationStatus.broker = {
+    provider: providers.broker.id,
+    label: providers.broker.label,
+    connected: brokerSnapshot.connected,
+    message: brokerSnapshot.message,
+  };
+  applyBrokerSnapshot(nextState, brokerSnapshot);
+  if (previousState.cycle === 0 && marketSnapshot.connected && brokerSnapshot.connected) {
+    logEvent(
+      nextState,
+      'info',
+      'System Ready',
+      'The first market and broker synchronization completed successfully.'
+    );
+  }
+  return nextState;
+}
+
+export function markCycleFailed(previousState: TradingState, error: unknown): TradingState {
+  const nextState = cloneState(previousState);
+  const message = error instanceof Error ? error.message : 'unknown cycle failure';
+  nextState.engineStatus = 'DEGRADED';
+  logEvent(nextState, 'error', 'State Cycle Failed', message);
+  return nextState;
 }

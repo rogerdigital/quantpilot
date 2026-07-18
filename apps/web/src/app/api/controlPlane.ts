@@ -1,7 +1,5 @@
 import type {
   BrokerAccountSnapshotRecord,
-  ControlPlaneResolution,
-  CycleRunPayload,
   ExecutionBulkActionResponse,
   ExecutionCandidateHandoffSnapshot,
   ExecutionLedgerEntry,
@@ -25,8 +23,6 @@ import type {
   RiskPolicyActionResponse,
   RiskWorkbenchResponse,
   SchedulerWorkbenchResponse,
-  StateCycleResult,
-  TradingState,
   UserAccessUpdateSnapshot,
   UserAccountProfileSnapshot,
   UserAccountSnapshot,
@@ -156,43 +152,6 @@ export async function syncBrokerBindingRuntime(): Promise<UserBrokerBindingRunti
   });
   await assertOk(response);
   return response.json();
-}
-
-function buildCyclePayload(state: TradingState): CycleRunPayload {
-  return {
-    cycle: state.cycle,
-    mode: state.mode,
-    riskLevel: state.riskLevel,
-    decisionSummary: state.decisionSummary,
-    marketClock: state.marketClock,
-    pendingApprovals: state.approvalQueue.length,
-    liveIntentCount: state.pendingLiveIntents.length,
-    brokerConnected: state.integrationStatus.broker.connected,
-    marketConnected: state.integrationStatus.marketData.connected,
-    liveTradeEnabled: state.toggles.liveTrade,
-    pendingLiveIntents: state.pendingLiveIntents,
-  };
-}
-
-export async function runCycle(state: TradingState): Promise<ControlPlaneResolution> {
-  const payload = buildCyclePayload(state);
-  return {
-    ok: true,
-    cycle: {
-      id: `local-cycle-${Date.now()}`,
-      cycle: payload.cycle,
-      mode: payload.mode,
-      riskLevel: payload.riskLevel,
-      createdAt: new Date().toISOString(),
-    },
-    controlPlane: state.controlPlane,
-    notifications: [],
-    brokerHealth: state.integrationStatus.broker,
-  } as unknown as ControlPlaneResolution;
-}
-
-export async function runStateCycle(state: TradingState): Promise<StateCycleResult> {
-  return { ok: true, state } as unknown as StateCycleResult;
 }
 
 export async function reportOperatorAction(payload: {

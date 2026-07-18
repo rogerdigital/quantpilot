@@ -4,21 +4,19 @@ import type {
   TradingSystemContextValue,
 } from '@shared-types/trading.ts';
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import {
-  fetchOperatorSession,
-  reportOperatorAction,
-  runStateCycle,
-} from '../../app/api/controlPlane.ts';
+import { fetchOperatorSession, reportOperatorAction } from '../../app/api/controlPlane.ts';
 import { runtimeConfig } from '../../app/config/runtime.ts';
 import { createBrokerProvider } from '../../app/providers/broker.ts';
 import { createMarketDataProvider } from '../../app/providers/marketData.ts';
 import {
   APP_CONFIG,
+  advanceState,
   applyBrokerSnapshot,
   cloneState,
   computeAccount,
   createInitialState,
   logEvent,
+  markCycleFailed,
 } from './core.ts';
 
 const TradingSystemContext = createContext<TradingSystemContextValue | null>(null);
@@ -62,10 +60,15 @@ export function TradingSystemProvider({ children }: { children: React.ReactNode 
     if (busyRef.current) return;
     busyRef.current = true;
     try {
-      const result = await runStateCycle(stateRef.current).catch(() => null);
-      const nextState = result?.state || stateRef.current;
+      const nextState = await advanceState(stateRef.current, providersRef.current);
       stateRef.current = nextState;
       setState(nextState);
+    } catch (error) {
+      setState((current) => {
+        const failed = markCycleFailed(current, error);
+        stateRef.current = failed;
+        return failed;
+      });
     } finally {
       busyRef.current = false;
     }
@@ -96,9 +99,7 @@ export function TradingSystemProvider({ children }: { children: React.ReactNode 
       cancelled = true;
       if (timerRef.current) window.clearTimeout(timerRef.current);
     };
-    // runCycle is stable (useCallback with no deps)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [runCycle]);
 
   const hasPermission = (permission: string) =>
     Boolean(session?.user.permissions.includes(permission));
