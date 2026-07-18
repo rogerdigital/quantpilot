@@ -3,7 +3,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import BacktestPage from './backtest/BacktestPage.tsx';
 import { ExecutionPage } from './console/routes/ExecutionPage.tsx';
-import StrategiesPage from './strategies/StrategiesPage.tsx';
+import StrategiesPage, { parseStrategyForm } from './strategies/StrategiesPage.tsx';
 
 const mockUseResearchWorkspaceData = vi.fn();
 const mockUseStrategyDetail = vi.fn();
@@ -149,7 +149,28 @@ describe('research workspace pages', () => {
     mockUseAuditFeed.mockReset();
   });
 
-  it('renders strategies page with deep-linked strategy and timeline detail', () => {
+  it('rejects empty and out-of-range strategy metrics before save', () => {
+    const valid = {
+      name: 'Momentum',
+      family: 'trend',
+      timeframe: '1D',
+      universe: 'US large cap',
+      status: 'candidate' as const,
+      score: '80',
+      expectedReturnPct: '12.5',
+      maxDrawdownPct: '8',
+      sharpe: '1.4',
+      summary: 'Core momentum strategy.',
+    };
+
+    expect(parseStrategyForm(valid)).not.toBeNull();
+    expect(parseStrategyForm({ ...valid, score: '' })).toBeNull();
+    expect(parseStrategyForm({ ...valid, score: '101' })).toBeNull();
+    expect(parseStrategyForm({ ...valid, maxDrawdownPct: '-1' })).toBeNull();
+    expect(parseStrategyForm({ ...valid, sharpe: 'not-a-number' })).toBeNull();
+  });
+
+  it('renders the core strategy catalog and edit workflow', () => {
     mockUseResearchWorkspaceData.mockReturnValue({
       data: {
         strategies: [
@@ -730,27 +751,16 @@ describe('research workspace pages', () => {
       </MemoryRouter>
     );
 
-    expect(html).toContain('Selected Strategy Detail');
+    expect(html).toContain('Strategy Catalog');
     expect(html).toContain('Momentum');
-    expect(html).toContain('Research Replay Summary');
-    expect(html).toContain('Selected Timeline Event');
-    expect(html).toContain('Open Backtest Detail');
-    expect(html).toContain('Selected Strategy Research Runs');
-    expect(html).toContain('Latest Research Result');
-    expect(html).toContain('Promotion And Execution Readiness');
-    expect(html).toContain('Latest Execution Handoff');
-    expect(html).toContain('Research Governance Overview');
-    expect(html).toContain('Baseline And Champion Analysis');
-    expect(html).toContain('Strategy Promotion Queue');
-    expect(html).toContain('Research Governance Actions');
-    expect(html).toContain('Strategy Comparison Board');
-    expect(html).toContain('Comparison Insights');
-    expect(html).toContain('Recent Governance Actions');
-    expect(html).toContain('Set Baseline');
-    expect(html).toContain('Set Champion');
+    expect(html).toContain('Selected Strategy');
+    expect(html).toContain('Edit Strategy');
+    expect(html).toContain('Open Backtest');
+    expect(html).not.toContain('Research Governance');
+    expect(html).not.toContain('Promotion Queue');
   });
 
-  it('renders backtest page with deep-linked run, audit, and workflow step detail', () => {
+  it('renders the core backtest queue and selected result', () => {
     mockUseResearchWorkspaceData.mockReturnValue({
       data: {
         strategies: [
@@ -1142,19 +1152,12 @@ describe('research workspace pages', () => {
       </MemoryRouter>
     );
 
-    expect(html).toContain('Selected Backtest Detail');
-    expect(html).toContain('Research Task Backbone');
-    expect(html).toContain('Open Strategy Detail');
-    expect(html).toContain('Selected Research Event');
-    expect(html).toContain('Review completed');
-    expect(html).toContain('Selected Workflow Step');
-    expect(html).toContain('risk_review');
-    expect(html).toContain('Evaluation And Promotion Guidance');
-    expect(html).toContain('Research Evaluations');
-    expect(html).toContain('Research Operations Workbench');
-    expect(html).toContain('Promotion Governance Queue');
-    expect(html).toContain('Research Governance Trail');
-    expect(html).toContain('Execution Handoff Queue');
+    expect(html).toContain('Backtest Parameters');
+    expect(html).toContain('Run Queue');
+    expect(html).toContain('Selected Result');
+    expect(html).toContain('Open Strategy');
+    expect(html).not.toContain('Research Operations Workbench');
+    expect(html).not.toContain('Workflow Step');
   });
 
   it('renders backtest page with strategy source context and execution handoff actions', () => {
@@ -1275,9 +1278,10 @@ describe('research workspace pages', () => {
       </MemoryRouter>
     );
 
-    expect(html).toContain('Selected Backtest Detail');
-    expect(html).toContain('Return to Strategy Timeline');
-    expect(html).toContain('Open Execution Detail');
+    expect(html).toContain('Run Queue');
+    expect(html).toContain('Selected Result');
+    expect(html).toContain('Open Strategy');
+    expect(html).not.toContain('Open Execution Detail');
   });
 
   it('renders execution page with backtest source context and workflow step deep link', () => {
