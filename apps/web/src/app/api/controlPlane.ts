@@ -21,7 +21,6 @@ import type {
   OperatorSession,
   RiskEventDetailResponse,
   RiskParameters,
-  RiskPolicyActionResponse,
   RiskWorkbenchResponse,
   RuntimeHealthSnapshot,
   SchedulerWorkbenchResponse,
@@ -178,21 +177,6 @@ export async function fetchRiskWorkbench(
   return fetchJson(`${API_PREFIX}/risk/workbench${query ? `?${query}` : ''}`, {
     headers: { Accept: 'application/json' },
   });
-}
-
-export async function runRiskPolicyAction(payload: {
-  actionKey: string;
-  actor?: string;
-  hours?: number | null;
-  limit?: number;
-}): Promise<RiskPolicyActionResponse> {
-  const response = await fetch(`${API_PREFIX}/risk/actions`, {
-    method: 'POST',
-    headers: jsonHeaders(),
-    body: JSON.stringify(payload),
-  });
-  await assertOk(response);
-  return response.json();
 }
 
 export async function fetchRiskEventDetail(eventId: string): Promise<RiskEventDetailResponse> {

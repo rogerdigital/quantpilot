@@ -18,7 +18,7 @@ export function KillSwitchPanel({
       activatedBy: '触发人',
       reason: '原因',
       time: '触发时间',
-      confirm: '需要输入确认才能切换',
+      serverState: '服务端状态',
     },
     en: {
       title: 'Kill Switch',
@@ -27,7 +27,7 @@ export function KillSwitchPanel({
       activatedBy: 'Activated By',
       reason: 'Reason',
       time: 'Activated At',
-      confirm: 'Typed confirmation required to toggle',
+      serverState: 'Server state',
     },
   }[locale];
 
@@ -55,7 +55,7 @@ export function KillSwitchPanel({
           </div>
         </div>
       ) : null}
-      <p className="kill-switch-confirm">{labels.confirm}</p>
+      <p className="kill-switch-confirm">{labels.serverState}</p>
     </section>
   );
 }

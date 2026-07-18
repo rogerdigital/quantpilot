@@ -1257,133 +1257,32 @@ export type KillSwitchState = {
   reason: string | null;
 };
 
+export type RiskEvent = {
+  id: string;
+  severity: string;
+  status: string;
+  summary: string;
+  createdAt: string;
+};
+
 export type RiskWorkbenchResponse = {
   ok: boolean;
   generatedAt: string;
   posture: {
-    status: 'healthy' | 'warn' | 'critical';
+    status: 'healthy' | 'warn' | 'blocked' | 'unknown';
     title: string;
     detail: string;
   };
   summary: {
     openRiskEvents: number;
-    riskOffEvents: number;
     approvalRequired: number;
     blockedExecutions: number;
-    reviewBacktests: number;
-    openRiskIncidents: number;
-    liveExposurePct: number;
-    liveEquity: number;
     brokerConnected: boolean;
-    concentrationPct: number;
-    drawdownAlerts: number;
-    complianceAlerts: number;
-    emergencyActions: number;
-    schedulerAttention: number;
   };
-  lanes: Array<{
-    key:
-      | 'risk-events'
-      | 'execution-review'
-      | 'backtest-review'
-      | 'incidents'
-      | 'portfolio'
-      | 'drawdown'
-      | 'compliance'
-      | 'emergency'
-      | 'scheduler'
-      | 'broker';
-    title: string;
-    status: string;
-    detail: string;
-    primaryCount: number;
-    secondaryCount: number;
-    updatedAt: string;
-  }>;
-  runbook: Array<{
-    key:
-      | 'review-risk-off'
-      | 'clear-review-queue'
-      | 'inspect-live-exposure'
-      | 'triage-risk-incidents'
-      | 'review-scheduler-drift'
-      | 'check-compliance-alerts'
-      | 'release-emergency-brake';
-    priority: 'now' | 'next';
-    title: string;
-    detail: string;
-    count: number;
-  }>;
-  policies?: Array<{
-    id: string;
-    name: string;
-    rules: { dimension: string; limit: unknown; severity: string }[];
-    isActive: boolean;
-  }>;
-  assessments?: Array<{
-    entityId: string;
-    entityType: string;
-    passed: boolean;
-    overallSeverity: string;
-    findings: { dimension: string; message: string; severity: string }[];
-  }>;
-  killSwitch?: KillSwitchState;
-  reviewQueue: {
-    riskEvents: Array<NonNullable<MonitoringStatusSnapshot['recent']['latestRiskEvent']>>;
-    executionPlans: ExecutionPlanRecord[];
-    backtestRuns: BacktestRunItem[];
-    incidents: IncidentRecord[];
-    schedulerTicks: Array<NonNullable<MonitoringStatusSnapshot['recent']['latestSchedulerTick']>>;
-  };
-  recent: {
-    riskEvents: Array<NonNullable<MonitoringStatusSnapshot['recent']['latestRiskEvent']>>;
-    executionPlans: ExecutionPlanRecord[];
-    backtestRuns: BacktestRunItem[];
-    incidents: IncidentRecord[];
-    brokerSnapshot: BrokerAccountSnapshotRecord | null;
-    schedulerTicks: Array<NonNullable<MonitoringStatusSnapshot['recent']['latestSchedulerTick']>>;
-  };
-  linkage: RiskSchedulerLinkageSnapshot;
+  parameters: RiskParameters;
+  killSwitch: KillSwitchState;
+  events: RiskEvent[];
   analytics?: RiskAnalytics;
-};
-
-export type RiskRunbookActionKey =
-  | 'review-risk-off'
-  | 'clear-review-queue'
-  | 'inspect-live-exposure'
-  | 'triage-risk-incidents'
-  | 'review-scheduler-drift'
-  | 'check-compliance-alerts'
-  | 'release-emergency-brake';
-
-export type RiskPolicyActionResponse = {
-  ok: boolean;
-  action: {
-    key: RiskRunbookActionKey;
-    actor: string;
-    title: string;
-    detail: string;
-    level: 'info' | 'warn' | 'critical';
-    executedAt: string;
-    linkedIncidentIds: string[];
-    linkedRiskEventIds: string[];
-    linkedExecutionPlanIds: string[];
-    linkedBacktestRunIds: string[];
-    linkedSchedulerTickIds: string[];
-  };
-  operatorAction: {
-    id: string;
-    type: string;
-    actor: string;
-    title: string;
-    detail: string;
-    level: string;
-    createdAt: string;
-    metadata?: Record<string, unknown>;
-  };
-  riskEvent: NonNullable<MonitoringStatusSnapshot['recent']['latestRiskEvent']>;
-  incidents: IncidentRecord[];
-  workbench: RiskWorkbenchResponse;
 };
 
 export type RiskSchedulerLinkageSnapshot = {
@@ -1826,7 +1725,7 @@ export type IncidentDetailResponse = {
 
 export type RiskEventDetailResponse = {
   ok: boolean;
-  event: MonitoringStatusSnapshot['recent']['latestRiskEvent'] | null;
+  event: RiskEvent | null;
 };
 
 export type WorkflowRunDetailResponse = {

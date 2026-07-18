@@ -37,6 +37,10 @@ vi.mock('../store/trading-system/TradingSystemProvider.tsx', () => ({
       ],
       activityLog: [{ id: 'activity-1', title: 'Synced' }],
       approvalQueue: [],
+      accounts: {
+        paper: { orders: [], holdings: {} },
+        live: { orders: [], holdings: {} },
+      },
     },
     session: {
       user: {
@@ -45,9 +49,12 @@ vi.mock('../store/trading-system/TradingSystemProvider.tsx', () => ({
       },
     },
     hasPermission: (permission: string) =>
-      permission === 'strategy:write' || permission === 'risk:review',
+      permission === 'strategy:write' ||
+      permission === 'risk:review' ||
+      permission === 'execution:approve',
     approveLiveIntent: () => undefined,
     rejectLiveIntent: () => undefined,
+    cancelLiveOrder: () => undefined,
     actionGuardNotice: null,
   }),
 }));
@@ -137,6 +144,9 @@ vi.mock('../components/business/ConsoleTables.tsx', () => ({
   ActivityLog: () => <div>ActivityLog</div>,
   ApprovalQueueTable: () => <div>ApprovalQueueTable</div>,
   OrdersTable: ({ accountKey }: { accountKey: string }) => <div>{accountKey} OrdersTable</div>,
+  PositionsTable: ({ accountKey }: { accountKey: string }) => (
+    <div>{accountKey} PositionsTable</div>
+  ),
 }));
 
 describe('research workspace pages', () => {
@@ -1363,7 +1373,7 @@ describe('research workspace pages', () => {
     expect(html).not.toContain('Open Execution Detail');
   });
 
-  it('renders execution page with backtest source context and workflow step deep link', () => {
+  it('renders only the core execution surfaces for a backtest deep link', () => {
     mockUseExecutionConsoleData.mockReturnValue({
       runtimeEvents: [
         {
@@ -1636,30 +1646,16 @@ describe('research workspace pages', () => {
       </MemoryRouter>
     );
 
-    expect(html).toContain('Selected Execution Detail');
-    expect(html).toContain('Research Execution Handoffs');
-    expect(html).toContain('Execution Lifecycle Summary');
-    expect(html).toContain('Execution Recovery Workbench');
-    expect(html).toContain('Broker Event Ingestion');
-    expect(html).toContain('Open Strategy Detail');
-    expect(html).toContain('Approve Routing');
-    expect(html).toContain('Broker Sync');
-    expect(html).toContain('Ingest Ack');
-    expect(html).toContain('Ingest Fill');
-    expect(html).toContain('Simulate Partial Fill');
-    expect(html).toContain('Cancel Plan');
-    expect(html).toContain('Ingest Reject');
-    expect(html).toContain('Execution Reconciliation');
-    expect(html).toContain('Run Reconciliation');
-    expect(html).toContain('Recover Plan');
-    expect(html).toContain('Broker Event Timeline');
-    expect(html).toContain('Order Lifecycle');
-    expect(html).toContain('Return to Backtest Detail');
-    expect(html).toContain('Selected Execution Workflow Step');
-    expect(html).toContain('settlement_watch');
+    expect(html).toContain('Pending Approvals');
+    expect(html).toContain('Paper Orders');
+    expect(html).toContain('Live Orders');
+    expect(html).toContain('Paper Positions');
+    expect(html).toContain('Live Positions');
+    expect(html).toContain('Execution Events');
+    expect(html).not.toMatch(/Workflow|Recovery|Reconciliation|Incident/);
   });
 
-  it('renders execution page with strategy source context and return action', () => {
+  it('does not restore non-core execution detail for a strategy deep link', () => {
     mockUseExecutionConsoleData.mockReturnValue({
       runtimeEvents: [
         {
@@ -1899,13 +1895,9 @@ describe('research workspace pages', () => {
       </MemoryRouter>
     );
 
-    expect(html).toContain('Selected Execution Detail');
-    expect(html).toContain('Research Execution Handoffs');
-    expect(html).toContain('Open Strategy Detail');
-    expect(html).toContain('Broker Sync');
-    expect(html).toContain('Cancel Plan');
-    expect(html).toContain('Execution Reconciliation');
-    expect(html).toContain('Return to Strategy Timeline');
-    expect(html).not.toContain('Return to Backtest Detail');
+    expect(html).toContain('Execution Events');
+    expect(html).not.toMatch(
+      /Research Execution Handoffs|Workflow|Recovery|Reconciliation|Incident/
+    );
   });
 });

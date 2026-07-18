@@ -1,7 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useThemeContext } from '../../hooks/ThemeProvider.tsx';
-import { useMarketProviderStatus } from '../../hooks/useMarketProviderStatus.ts';
 import { useSettingsNavigation } from '../../modules/console/console.hooks.ts';
 import { type ConsolePageKey, copy, useLocale } from '../../modules/console/console.i18n.tsx';
 import {
@@ -43,11 +42,9 @@ import {
   sidebar,
   sidebarBlock,
   sidebarCollapsed,
-  sidebarLabel,
   sidebarToggle,
   toolbarActions,
   toolbarCopy,
-  toolbarKicker,
   toolbarSub,
   toolbarTitle,
   topbarMeta,
@@ -268,7 +265,6 @@ const MonitorIcon = () => (
 function GlobalToolbar({ onCommandOpen }: { onCommandOpen: () => void }) {
   const { locale, setLocale } = useLocale();
   const { state } = useTradingSystem();
-  const { status: marketStatus } = useMarketProviderStatus(state.controlPlane.lastSyncAt);
   const goToSettings = useSettingsNavigation();
   const { mode, setTheme, resolved } = useThemeContext();
   const [localeOpen, setLocaleOpen] = useState(false);
@@ -276,8 +272,22 @@ function GlobalToolbar({ onCommandOpen }: { onCommandOpen: () => void }) {
   const localeMenuRef = useRef<HTMLDivElement | null>(null);
   const themeMenuRef = useRef<HTMLDivElement | null>(null);
   const localeLabel = locale === 'zh' ? '中文' : 'English';
-  const marketConnected = marketStatus?.connected ?? state.integrationStatus.marketData.connected;
-  const marketDegraded = marketStatus?.fallback ?? !marketConnected;
+  const cycleReady =
+    state.cycle > 0 &&
+    state.controlPlane.lastStatus === 'SUCCESS' &&
+    Boolean(state.controlPlane.lastSyncAt) &&
+    state.integrationStatus.marketData.connected &&
+    state.integrationStatus.broker.connected;
+  const marketConnected = cycleReady && state.integrationStatus.marketData.connected;
+  const marketDegraded = cycleReady && !marketConnected;
+  const unavailableLabel =
+    state.cycle > 0
+      ? locale === 'zh'
+        ? '当前周期不可用'
+        : 'Current cycle unavailable'
+      : locale === 'zh'
+        ? '等待首次同步'
+        : 'Waiting for first sync';
 
   useEffect(() => {
     if (!localeOpen) return;
@@ -335,18 +345,28 @@ function GlobalToolbar({ onCommandOpen }: { onCommandOpen: () => void }) {
         </button>
         <button
           type="button"
-          className={`toolbar-pill toolbar-pill-button tone-${integrationTone(marketConnected, marketDegraded)}`}
+          className={`toolbar-pill toolbar-pill-button tone-${
+            cycleReady ? integrationTone(marketConnected, marketDegraded) : 'muted'
+          }`}
           onClick={() => goToSettings('integrations')}
         >
           <span className="toolbar-pill-main">
             <span className="status-dot" aria-hidden="true" />
             <span className="toolbar-pill-label">{copy[locale].labels.marketData}</span>
           </span>
-          <strong>{connectionLabel(locale, marketConnected, marketDegraded)}</strong>
+          <strong>
+            {cycleReady
+              ? connectionLabel(locale, marketConnected, marketDegraded)
+              : unavailableLabel}
+          </strong>
         </button>
         <button
           type="button"
-          className={`toolbar-pill toolbar-pill-button tone-${integrationTone(state.integrationStatus.broker.connected, false, true)}`}
+          className={`toolbar-pill toolbar-pill-button tone-${
+            cycleReady
+              ? integrationTone(state.integrationStatus.broker.connected, false, true)
+              : 'muted'
+          }`}
           onClick={() => goToSettings('integrations')}
         >
           <span className="toolbar-pill-main">
@@ -354,7 +374,9 @@ function GlobalToolbar({ onCommandOpen }: { onCommandOpen: () => void }) {
             <span className="toolbar-pill-label">{copy[locale].labels.broker}</span>
           </span>
           <strong>
-            {connectionLabel(locale, state.integrationStatus.broker.connected, false, true)}
+            {cycleReady
+              ? connectionLabel(locale, state.integrationStatus.broker.connected, false, true)
+              : unavailableLabel}
           </strong>
         </button>
         <div className="locale-switch-wrap" ref={localeMenuRef}>

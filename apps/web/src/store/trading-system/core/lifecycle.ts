@@ -24,6 +24,15 @@ export async function advanceState(
     connected: brokerSnapshot.connected,
     message: brokerSnapshot.message,
   };
+  const runtimeReady = marketSnapshot.connected && brokerSnapshot.connected;
+  nextState.controlPlane = {
+    ...nextState.controlPlane,
+    lastCycleId: `local-${nextState.cycle}`,
+    lastStatus: runtimeReady ? 'SUCCESS' : 'DEGRADED',
+    lastSyncAt: runtimeReady ? new Date().toISOString() : nextState.controlPlane.lastSyncAt,
+    routeHint: brokerSnapshot.message || marketSnapshot.message,
+  };
+  if (!runtimeReady) nextState.engineStatus = 'DEGRADED';
   applyBrokerSnapshot(nextState, brokerSnapshot);
   if (previousState.cycle === 0 && marketSnapshot.connected && brokerSnapshot.connected) {
     logEvent(
@@ -40,6 +49,10 @@ export function markCycleFailed(previousState: TradingState, error: unknown): Tr
   const nextState = cloneState(previousState);
   const message = error instanceof Error ? error.message : 'unknown cycle failure';
   nextState.engineStatus = 'DEGRADED';
+  nextState.integrationStatus.marketData.connected = false;
+  nextState.integrationStatus.broker.connected = false;
+  nextState.controlPlane.lastStatus = 'FAILED';
+  nextState.controlPlane.routeHint = message;
   logEvent(nextState, 'error', 'State Cycle Failed', message);
   return nextState;
 }

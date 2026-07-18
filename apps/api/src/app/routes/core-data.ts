@@ -7,6 +7,7 @@ import type {
   BrokerAccountSnapshotRecord,
   ExecutionLedgerEntry,
   ExecutionPlanRecord,
+  RiskEvent,
   RiskWorkbenchResponse,
   StrategyCatalogItem,
 } from '../../../../../packages/shared-types/src/trading.ts';
@@ -174,28 +175,9 @@ const executionPlans: ExecutionPlanRecord[] = [
 const executionHandoffs: AnyRecord[] = [];
 const runtimeEvents: AnyRecord[] = [];
 const brokerEvents: AnyRecord[] = [];
-const riskEvents: AnyRecord[] = [];
+const riskEvents: RiskEvent[] = [];
 
-const accountSnapshots: BrokerAccountSnapshotRecord[] = [
-  {
-    id: 'snapshot-paper',
-    cycleId: 'cycle-paper',
-    cycle: 1,
-    executionPlanId: 'plan-momentum-core',
-    executionRunId: '',
-    provider: 'simulated',
-    connected: true,
-    account: {
-      equity: 100000,
-      cash: 62000,
-      buyingPower: 124000,
-    },
-    positions: [],
-    orders: [],
-    message: 'Simulated paper account is online.',
-    createdAt: now(),
-  },
-];
+const accountSnapshots: BrokerAccountSnapshotRecord[] = [];
 
 export function listStrategies() {
   return { ok: true, strategies };
@@ -708,120 +690,100 @@ export function getRiskEvent(eventId: string) {
   return riskEvents.find((item) => item.id === eventId) || null;
 }
 
-export function appendRiskEvent(payload: AnyRecord = {}) {
-  const event = {
-    id: `risk-${Date.now()}`,
-    severity: payload.severity || 'info',
-    status: payload.status || 'open',
-    summary: payload.summary || 'Risk action recorded.',
-    createdAt: now(),
+const BROKER_SNAPSHOT_MAX_AGE_MS = 5 * 60 * 1000;
+
+export function deriveRiskPosture({
+  killSwitch,
+  brokerSnapshot,
+  approvalRequired,
+  blockedExecutions,
+  openRiskEvents,
+  referenceTime = Date.now(),
+}: {
+  killSwitch: ReturnType<typeof getKillSwitch>;
+  brokerSnapshot: BrokerAccountSnapshotRecord | null;
+  approvalRequired: number;
+  blockedExecutions: number;
+  openRiskEvents: number;
+  referenceTime?: number;
+}): RiskWorkbenchResponse['posture'] {
+  if (killSwitch.active) {
+    return {
+      status: 'blocked',
+      title: 'Trading blocked',
+      detail: killSwitch.reason || 'The execution kill switch is active.',
+    };
+  }
+  const snapshotTime = brokerSnapshot ? new Date(brokerSnapshot.createdAt).getTime() : Number.NaN;
+  const brokerSnapshotFresh =
+    Boolean(brokerSnapshot?.connected) &&
+    Number.isFinite(snapshotTime) &&
+    referenceTime - snapshotTime <= BROKER_SNAPSHOT_MAX_AGE_MS;
+  if (!brokerSnapshotFresh) {
+    return {
+      status: 'unknown',
+      title: 'Broker state unavailable',
+      detail: brokerSnapshot?.message || 'No recent authoritative broker snapshot is available.',
+    };
+  }
+  if (blockedExecutions > 0) {
+    return {
+      status: 'blocked',
+      title: 'Execution blocked',
+      detail: `${blockedExecutions} execution plan(s) are blocked.`,
+    };
+  }
+  if (approvalRequired > 0 || openRiskEvents > 0) {
+    return {
+      status: 'warn',
+      title: 'Review required',
+      detail: `${approvalRequired} execution approval(s) and ${openRiskEvents} risk event(s) require review.`,
+    };
+  }
+  return {
+    status: 'healthy',
+    title: 'Risk posture clear',
+    detail: 'Broker state is connected and no risk blockers require review.',
   };
-  riskEvents.unshift(event);
-  return event;
 }
 
 export function getRiskWorkbench(): RiskWorkbenchResponse {
   const brokerSnapshot = accountSnapshots[0] || null;
+  const killSwitch = getKillSwitch();
+  const observablePlanIds = new Set([
+    ...runtimeEvents.map((event) => String(event.executionPlanId || '')),
+    ...accountSnapshots.map((snapshot) => String(snapshot.executionPlanId || '')),
+  ]);
+  const approvalRequired = executionPlans.filter(
+    (plan) => observablePlanIds.has(plan.id) && plan.approvalState === 'required'
+  ).length;
+  const blockedExecutions = executionPlans.filter(
+    (plan) => observablePlanIds.has(plan.id) && plan.lifecycleStatus === 'blocked'
+  ).length;
+  const activeRiskEvents = riskEvents.filter(
+    (event) => !['closed', 'resolved'].includes(event.status.toLowerCase())
+  );
+  const posture = deriveRiskPosture({
+    killSwitch,
+    brokerSnapshot,
+    approvalRequired,
+    blockedExecutions,
+    openRiskEvents: activeRiskEvents.length,
+  });
 
   return {
     ok: true,
     generatedAt: now(),
-    posture: {
-      status: 'healthy',
-      title: 'Risk posture clear',
-      detail: 'No active risk events in the lightweight control plane.',
-    },
+    posture,
     summary: {
-      openRiskEvents: riskEvents.length,
-      riskOffEvents: 0,
-      approvalRequired: executionPlans.filter((plan) => plan.approvalState === 'required').length,
-      blockedExecutions: executionPlans.filter((plan) => plan.lifecycleStatus === 'blocked').length,
-      reviewBacktests: 0,
-      openRiskIncidents: 0,
-      liveExposurePct: 0,
-      liveEquity: Number(brokerSnapshot?.account?.equity || 0),
-      brokerConnected: Boolean(brokerSnapshot?.connected),
-      concentrationPct: 0,
-      drawdownAlerts: 0,
-      complianceAlerts: 0,
-      emergencyActions: 0,
-      schedulerAttention: 0,
+      openRiskEvents: activeRiskEvents.length,
+      approvalRequired,
+      blockedExecutions,
+      brokerConnected: posture.status !== 'unknown' && Boolean(brokerSnapshot?.connected),
     },
-    lanes: [
-      {
-        key: 'risk-events',
-        title: 'Risk events',
-        status: 'healthy',
-        detail: 'No open risk events.',
-        primaryCount: riskEvents.length,
-        secondaryCount: 0,
-        updatedAt: now(),
-      },
-      {
-        key: 'execution-review',
-        title: 'Execution review',
-        status: 'warn',
-        detail: 'One paper execution plan is awaiting approval.',
-        primaryCount: executionPlans.filter((plan) => plan.approvalState === 'required').length,
-        secondaryCount: executionPlans.length,
-        updatedAt: now(),
-      },
-      {
-        key: 'broker',
-        title: 'Broker',
-        status: brokerSnapshot?.connected ? 'healthy' : 'warn',
-        detail: brokerSnapshot?.message || 'Broker snapshot unavailable.',
-        primaryCount: brokerSnapshot?.connected ? 1 : 0,
-        secondaryCount: accountSnapshots.length,
-        updatedAt: now(),
-      },
-    ],
-    runbook: [],
-    policies: [],
-    assessments: [],
-    killSwitch: getKillSwitch(),
-    reviewQueue: {
-      riskEvents: [],
-      executionPlans: executionPlans.filter((plan) => plan.approvalState === 'required'),
-      backtestRuns: [],
-      incidents: [],
-      schedulerTicks: [],
-    },
-    recent: {
-      riskEvents: [],
-      executionPlans,
-      backtestRuns: [],
-      incidents: [],
-      brokerSnapshot,
-      schedulerTicks: [],
-    },
-    linkage: {
-      posture: {
-        status: 'healthy',
-        title: 'Scheduler linkage clear',
-        detail: 'No linked scheduler or notification risk items.',
-      },
-      summary: {
-        linkedRiskEvents: 0,
-        linkedSchedulerTicks: 0,
-        linkedIncidents: 0,
-        linkedNotifications: 0,
-        cycleAttention: 0,
-        currentPhaseAttention: 0,
-        riskOffLinked: 0,
-        complianceLinked: 0,
-        activePhase: '',
-      },
-      lanes: [],
-      runbook: [],
-      queue: {
-        riskEvents: [],
-        schedulerTicks: [],
-        incidents: [],
-        notifications: [],
-        cycleRecords: [],
-      },
-    },
+    parameters: getRiskParameters(),
+    killSwitch,
+    events: riskEvents.slice(),
   };
 }
 

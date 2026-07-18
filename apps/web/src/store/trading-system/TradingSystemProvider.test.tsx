@@ -3,6 +3,8 @@
 import type { OperatorSession } from '@shared-types/trading.ts';
 import { render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { markCycleFailed } from './core/lifecycle.ts';
+import { createInitialState } from './core/state.ts';
 import { TradingSystemProvider, useTradingSystem } from './TradingSystemProvider.tsx';
 
 // ---------------------------------------------------------------------------
@@ -145,6 +147,8 @@ describe('TradingSystemProvider', () => {
             <span data-testid="broker-connected">
               {String(state.integrationStatus.broker.connected)}
             </span>
+            <span data-testid="last-status">{state.controlPlane.lastStatus}</span>
+            <span data-testid="last-sync">{state.controlPlane.lastSyncAt}</span>
           </div>
         );
       }
@@ -160,8 +164,61 @@ describe('TradingSystemProvider', () => {
       expect(screen.getByTestId('clock').textContent).not.toBe('');
       expect(screen.getByTestId('market-connected').textContent).toBe('true');
       expect(screen.getByTestId('broker-connected').textContent).toBe('true');
+      expect(screen.getByTestId('last-status').textContent).toBe('SUCCESS');
+      expect(screen.getByTestId('last-sync').textContent).not.toBe('');
       expect(mockGetQuotePatch).toHaveBeenCalledTimes(1);
       expect(mockSyncState).toHaveBeenCalledTimes(1);
+    });
+
+    it('marks a completed but disconnected cycle as degraded', async () => {
+      mockGetQuotePatch.mockResolvedValueOnce({
+        connected: false,
+        fallback: true,
+        message: 'market unavailable',
+        quotes: [],
+      });
+
+      function Probe() {
+        const { state } = useTradingSystem();
+        return (
+          <div>
+            <span data-testid="degraded-cycle">{state.cycle}</span>
+            <span data-testid="degraded-engine">{state.engineStatus}</span>
+            <span data-testid="degraded-status">{state.controlPlane.lastStatus}</span>
+            <span data-testid="degraded-sync">{state.controlPlane.lastSyncAt}</span>
+          </div>
+        );
+      }
+
+      render(
+        <TradingSystemProvider>
+          <Probe />
+        </TradingSystemProvider>
+      );
+
+      await waitFor(() => expect(screen.getByTestId('degraded-cycle').textContent).toBe('1'));
+      expect(screen.getByTestId('degraded-engine').textContent).toBe('DEGRADED');
+      expect(screen.getByTestId('degraded-status').textContent).toBe('DEGRADED');
+      expect(screen.getByTestId('degraded-sync').textContent).toBe('');
+    });
+
+    it('invalidates current connectivity when a later cycle fails', () => {
+      const state = createInitialState({
+        marketData: { label: 'Test Market' } as never,
+        broker: { label: 'Test Broker' } as never,
+      });
+      state.cycle = 1;
+      state.controlPlane.lastStatus = 'SUCCESS';
+      state.controlPlane.lastSyncAt = '2026-06-14T10:00:00.000Z';
+      state.integrationStatus.marketData.connected = true;
+      state.integrationStatus.broker.connected = true;
+
+      const failed = markCycleFailed(state, new Error('refresh failed'));
+
+      expect(failed.controlPlane.lastStatus).toBe('FAILED');
+      expect(failed.controlPlane.lastSyncAt).toBe('2026-06-14T10:00:00.000Z');
+      expect(failed.integrationStatus.marketData.connected).toBe(false);
+      expect(failed.integrationStatus.broker.connected).toBe(false);
     });
 
     it('starts disconnected with live trading and holdings disabled', () => {

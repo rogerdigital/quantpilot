@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { assessExecutionCandidate, createBacktestRun } from '../src/app/routes/core-data.js';
+import type { BrokerAccountSnapshotRecord } from '../../../packages/shared-types/src/trading.js';
+import {
+  assessExecutionCandidate,
+  createBacktestRun,
+  deriveRiskPosture,
+} from '../src/app/routes/core-data.js';
 import { createGatewayHandler } from '../src/gateways/alpaca.js';
 import { apiCache, shouldCache } from '../src/middleware/cache.js';
 import { signToken } from '../src/modules/auth/jwt-service.js';
@@ -56,6 +61,50 @@ test('kill switch endpoint and risk workbench expose the same current state', as
 
   assert.deepEqual(killSwitchResponse.json.killSwitch, activation.json.killSwitch);
   assert.deepEqual(workbenchResponse.json.killSwitch, activation.json.killSwitch);
+  assert.equal(workbenchResponse.json.posture.status, 'blocked');
+  assert.equal(workbenchResponse.json.posture.title, 'Trading blocked');
+});
+
+test('risk posture requires a fresh authoritative broker snapshot', () => {
+  const baseSnapshot = {
+    id: 'snapshot-test',
+    cycleId: 'cycle-test',
+    cycle: 1,
+    executionPlanId: '',
+    executionRunId: '',
+    provider: 'simulated',
+    connected: true,
+    account: null,
+    positions: [],
+    orders: [],
+    message: 'broker synchronized',
+  };
+  const referenceTime = new Date('2026-06-14T10:10:00.000Z').getTime();
+  const stale = deriveRiskPosture({
+    killSwitch: getKillSwitch(),
+    brokerSnapshot: {
+      ...baseSnapshot,
+      createdAt: '2026-06-14T10:00:00.000Z',
+    } as BrokerAccountSnapshotRecord,
+    approvalRequired: 0,
+    blockedExecutions: 0,
+    openRiskEvents: 0,
+    referenceTime,
+  });
+  assert.equal(stale.status, 'unknown');
+
+  const healthy = deriveRiskPosture({
+    killSwitch: getKillSwitch(),
+    brokerSnapshot: {
+      ...baseSnapshot,
+      createdAt: '2026-06-14T10:09:00.000Z',
+    } as BrokerAccountSnapshotRecord,
+    approvalRequired: 0,
+    blockedExecutions: 0,
+    openRiskEvents: 0,
+    referenceTime,
+  });
+  assert.equal(healthy.status, 'healthy');
 });
 
 test('kill switch derives operator attribution', async () => {

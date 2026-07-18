@@ -1,10 +1,19 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ExecutionPage } from './console/routes/ExecutionPage.tsx';
+import { MarketPage } from './console/routes/MarketPage.tsx';
 import { OverviewPage } from './console/routes/OverviewPage.tsx';
 import { RiskCommandSummary } from './risk/RiskPage.tsx';
 import { TradingPage } from './trading/TradingPage.tsx';
 
 const mockGoToSettings = vi.fn();
+let mockCycle = 1;
+let mockLastSyncAt = '2026-06-14T10:00:00.000Z';
+let mockLastStatus = 'SUCCESS';
+let mockEngineStatus = 'LIVE EXECUTION';
+let mockMarketConnected = true;
+let mockBrokerConnected = true;
 
 const stockStates = [
   {
@@ -45,9 +54,10 @@ const accountState = {
 vi.mock('../store/trading-system/TradingSystemProvider.tsx', () => ({
   useTradingSystem: () => ({
     state: {
+      cycle: mockCycle,
       marketClock: '2026-06-14 10:00',
       mode: 'autopilot',
-      engineStatus: 'LIVE EXECUTION',
+      engineStatus: mockEngineStatus,
       riskLevel: 'NORMAL',
       decisionSummary: 'Hold risk posture',
       decisionCopy: 'No execution handoff requires escalation.',
@@ -66,13 +76,29 @@ vi.mock('../store/trading-system/TradingSystemProvider.tsx', () => ({
       approvalQueue: [{ id: 'approval-1' }],
       activityLog: [{ id: 'activity-1', title: 'Risk scan completed' }],
       integrationStatus: {
-        marketData: { connected: true },
-        broker: { connected: true },
+        marketData: {
+          provider: 'simulated',
+          label: 'Simulated Market',
+          connected: mockMarketConnected,
+          message: 'Market cycle synchronized.',
+        },
+        broker: {
+          provider: 'simulated',
+          label: 'Simulated Broker',
+          connected: mockBrokerConnected,
+          message: 'Broker cycle synchronized.',
+        },
       },
       controlPlane: {
-        lastSyncAt: '2026-06-14T10:00:00.000Z',
+        lastSyncAt: mockLastSyncAt,
+        lastStatus: mockLastStatus,
       },
     },
+    approveLiveIntent: vi.fn(),
+    rejectLiveIntent: vi.fn(),
+    cancelLiveOrder: vi.fn(),
+    hasPermission: () => true,
+    actionGuardNotice: null,
   }),
 }));
 
@@ -174,12 +200,66 @@ vi.mock('../modules/console/trading.service.ts', () => ({
 }));
 
 describe('UI workflow polish', () => {
+  beforeEach(() => {
+    mockCycle = 1;
+    mockLastSyncAt = '2026-06-14T10:00:00.000Z';
+    mockLastStatus = 'SUCCESS';
+    mockEngineStatus = 'LIVE EXECUTION';
+    mockMarketConnected = true;
+    mockBrokerConnected = true;
+  });
+
   it('renders one primary portfolio summary before secondary command details', () => {
     const html = renderToStaticMarkup(<OverviewPage />);
 
     expect(html).toContain('data-overview-primary-summary="true"');
     expect(html.match(/¥200,000/g) || []).toHaveLength(1);
-    expect(html).toContain('运行指令');
+    expect(html).toContain('核心运行状态');
+  });
+
+  it('keeps dashboard state unknown before the first successful cycle', () => {
+    mockCycle = 0;
+    mockLastSyncAt = '';
+    mockEngineStatus = 'LIVE EXECUTION';
+    mockMarketConnected = true;
+    mockBrokerConnected = true;
+
+    const html = renderToStaticMarkup(<OverviewPage />);
+
+    expect(html).toContain('等待首次同步');
+    expect(html).not.toContain('LIVE EXECUTION');
+    expect(html).not.toContain('Worker');
+    expect(html).not.toContain('Workflow');
+  });
+
+  it('does not report runtime ready when a completed cycle is disconnected', () => {
+    mockCycle = 1;
+    mockLastStatus = 'DEGRADED';
+    mockMarketConnected = false;
+    mockBrokerConnected = true;
+
+    const html = renderToStaticMarkup(<OverviewPage />);
+
+    expect(html).toContain('当前周期不可用');
+    expect(html).not.toContain('LIVE EXECUTION');
+  });
+
+  it('shows only truthful market price and provider surfaces', () => {
+    const html = renderToStaticMarkup(<MarketPage />);
+
+    expect(html).toContain('Simulated Market');
+    expect(html).toContain('Market cycle synchronized.');
+    expect(html).not.toMatch(/Level 2|Order Book|Depth Chart|实时更新|Bid Size|Ask Size/);
+  });
+
+  it('keeps market provider identity unknown before the first successful cycle', () => {
+    mockCycle = 0;
+    mockLastSyncAt = '';
+    const html = renderToStaticMarkup(<MarketPage />);
+
+    expect(html).toContain('等待首次同步');
+    expect(html).not.toContain('Simulated Market');
+    expect(html).not.toContain('ONLINE');
   });
 
   it('renders trading context inside the chart decision strip instead of a separate stats row', () => {
@@ -190,23 +270,42 @@ describe('UI workflow polish', () => {
     expect(html).not.toContain('今日信号');
   });
 
-  it('summarizes the risk page as a decision and action queue', () => {
+  it('never reports trading allowed while the kill switch is active', () => {
     const html = renderToStaticMarkup(
       <RiskCommandSummary
         locale="zh"
-        postureStatus="NORMAL"
-        postureTitle="组合风险 healthy"
-        postureDetail="当前没有阻断项。"
+        postureStatus="healthy"
+        postureTitle="组合风险正常"
+        postureDetail="服务端熔断已激活。"
+        killSwitchActive={true}
         approvalRequired={2}
-        incidentCount={1}
-        schedulerAttention={0}
-        liveExposurePct={28.4}
+        blockedExecutions={1}
+        openRiskEvents={0}
+        brokerConnected={true}
       />
     );
 
     expect(html).toContain('data-risk-command-summary="true"');
-    expect(html).toContain('当前可交易');
-    expect(html).toContain('下一步');
+    expect(html).toContain('暂停交易');
+    expect(html).not.toContain('当前可交易');
     expect(html).toContain('3');
+  });
+
+  it('limits execution to approvals, orders, positions, and events', () => {
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <ExecutionPage />
+      </MemoryRouter>
+    );
+
+    expect(html).toContain('待审批订单');
+    expect(html).toContain('模拟订单');
+    expect(html).toContain('实盘订单');
+    expect(html).toContain('模拟持仓');
+    expect(html).toContain('实盘持仓');
+    expect(html).toContain('执行事件');
+    expect(html).not.toMatch(
+      /Workflow|Scheduler|Worker|Notification Center|Incident|Smart Router|Algo Orders/
+    );
   });
 });

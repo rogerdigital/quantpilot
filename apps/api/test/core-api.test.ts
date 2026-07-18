@@ -148,9 +148,18 @@ test('risk workbench returns current response shape', async () => {
 
   assert.equal(response.statusCode, 200);
   assert.equal(response.json.ok, true);
-  assert.equal(response.json.posture.status, 'healthy');
-  assert.equal(response.json.recent.brokerSnapshot.positions.length, 0);
-  assert.equal(response.json.reviewQueue.executionPlans[0].id, 'plan-momentum-core');
+  assert.equal(response.json.posture.status, 'unknown');
+  assert.equal(response.json.summary.approvalRequired, 0);
+  assert.deepEqual(response.json.parameters, {
+    maxPositionWeightPct: 20,
+    maxDailyLossPct: 3,
+    maxDrawdownPct: 10,
+    requireApprovalAboveNotional: 25000,
+  });
+  assert.equal(response.json.killSwitch.active, false);
+  assert.deepEqual(response.json.events, []);
+  assert.equal('reviewQueue' in response.json, false);
+  assert.equal('linkage' in response.json, false);
 });
 
 test('removed non-core endpoints return 404', async () => {
@@ -162,6 +171,10 @@ test('removed non-core endpoints return 404', async () => {
     '/api/v1/notification/events',
     '/api/v1/operations/workbench',
     '/api/v1/marketplace/strategies',
+    '/api/v1/risk/policies',
+    '/api/v1/risk/actions',
+    '/api/v1/risk/assess/promotion',
+    '/api/v1/risk/assess/execution',
   ]) {
     const response = await invokeGatewayRoute(handler, { path });
     assert.equal(response.statusCode, 404, `${path} should be removed`);

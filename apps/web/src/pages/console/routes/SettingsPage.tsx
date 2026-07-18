@@ -8,7 +8,6 @@ import {
 } from '../../../app/api/controlPlane.ts';
 import { SectionHeader } from '../../../components/layout/ConsoleChrome.tsx';
 import { useThemeContext } from '../../../hooks/ThemeProvider.tsx';
-import { useMarketProviderStatus } from '../../../hooks/useMarketProviderStatus.ts';
 import { copy, useLocale } from '../../../modules/console/console.i18n.tsx';
 import { translateRuntimeText } from '../../../modules/console/console.utils.ts';
 import {
@@ -234,7 +233,6 @@ export function SettingsPage() {
   const { locale, setLocale } = useLocale();
   const theme = useThemeContext();
   const { state, hasPermission, actionGuardNotice, setMode, updateToggle } = useTradingSystem();
-  const { status: marketStatus } = useMarketProviderStatus(state.controlPlane.lastSyncAt);
   const [runtimeHealth, setRuntimeHealth] = useState<RuntimeHealthSnapshot | null>(null);
   const [runtimeHealthError, setRuntimeHealthError] = useState('');
   const canWriteStrategy = hasPermission('strategy:write');
@@ -317,7 +315,7 @@ export function SettingsPage() {
 
       <section className="panel-grid panel-grid-wide">
         <RiskParametersPanel locale={locale} canReviewRisk={canReviewRisk} />
-        <IntegrationSettingsPanel locale={locale} state={state} marketStatus={marketStatus} />
+        <IntegrationSettingsPanel locale={locale} state={state} />
         <article className="panel" id="appearance">
           <div className="panel-head">
             <div>

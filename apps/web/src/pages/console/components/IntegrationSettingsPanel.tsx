@@ -10,31 +10,30 @@ import {
 type IntegrationSettingsPanelProps = {
   locale: AppLocale;
   state: TradingState;
-  marketStatus: {
-    provider?: string;
-    connected?: boolean;
-    fallback?: boolean;
-    message?: string;
-    asOf?: string;
-  } | null;
 };
 
-export function IntegrationSettingsPanel({
-  locale,
-  state,
-  marketStatus,
-}: IntegrationSettingsPanelProps) {
+export function IntegrationSettingsPanel({ locale, state }: IntegrationSettingsPanelProps) {
+  const cycleReady =
+    state.cycle > 0 &&
+    state.controlPlane.lastStatus === 'SUCCESS' &&
+    Boolean(state.controlPlane.lastSyncAt) &&
+    state.integrationStatus.marketData.connected &&
+    state.integrationStatus.broker.connected;
+  const waitingLabel = locale === 'zh' ? '等待首次同步' : 'Waiting for first sync';
+  const unavailableLabel =
+    state.cycle > 0
+      ? locale === 'zh'
+        ? '当前周期不可用'
+        : 'Current cycle unavailable'
+      : waitingLabel;
   const marketProviderLabel = translateProviderLabel(
     locale,
-    marketStatus?.provider === 'alpaca'
-      ? 'Alpaca Market Data via Gateway'
-      : marketStatus?.provider === 'custom-http'
-        ? 'HTTP 行情网关'
-        : state.integrationStatus.marketData.label || state.integrationStatus.marketData.provider
+    cycleReady
+      ? state.integrationStatus.marketData.label || state.integrationStatus.marketData.provider
+      : unavailableLabel
   );
-  const marketConnected = marketStatus?.connected ?? state.integrationStatus.marketData.connected;
-  const marketFallback = marketStatus?.fallback ?? !marketConnected;
-  const marketMessage = marketStatus?.message || state.integrationStatus.marketData.message;
+  const marketConnected = cycleReady && state.integrationStatus.marketData.connected;
+  const marketMessage = cycleReady ? state.integrationStatus.marketData.message : unavailableLabel;
 
   return (
     <article className="panel" id="integrations">
@@ -52,15 +51,13 @@ export function IntegrationSettingsPanel({
         </div>
         <div className="policy-row">
           <span>{copy[locale].labels.marketState}</span>
-          <strong>{connectionLabel(locale, marketConnected, marketFallback)}</strong>
-        </div>
-        <div className="policy-row">
-          <span>{locale === 'zh' ? 'Fallback' : 'Fallback'}</span>
-          <strong>{marketFallback ? 'ON' : 'OFF'}</strong>
+          <strong>
+            {cycleReady ? connectionLabel(locale, marketConnected, false) : unavailableLabel}
+          </strong>
         </div>
         <div className="policy-row">
           <span>{locale === 'zh' ? '最近同步' : 'Last Sync'}</span>
-          <strong>{fmtDateTime(marketStatus?.asOf, locale)}</strong>
+          <strong>{cycleReady ? fmtDateTime(state.controlPlane.lastSyncAt, locale) : '--'}</strong>
         </div>
         <div className="policy-row">
           <span>{copy[locale].labels.broker}</span>
@@ -74,9 +71,11 @@ export function IntegrationSettingsPanel({
         <div className="policy-row">
           <span>{copy[locale].labels.brokerState}</span>
           <strong>
-            {state.integrationStatus.broker.connected
+            {cycleReady && state.integrationStatus.broker.connected
               ? copy[locale].labels.connected
-              : copy[locale].labels.localOnly}
+              : cycleReady
+                ? copy[locale].labels.localOnly
+                : unavailableLabel}
           </strong>
         </div>
         <div className="status-copy">{translateRuntimeText(locale, marketMessage)}</div>
