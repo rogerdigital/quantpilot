@@ -75,8 +75,27 @@ describe('commission models comprehensive', () => {
         { quantity: 20000, price: 100, side: 'buy' },
         { model: 'tiered' }
       );
-      // 2M * 0.0005 = 1000
-      assert.equal(result.commission, 1000);
+      // 100k * 0.1% + 900k * 0.08% + 1M * 0.05% = 1320
+      assert.equal(result.commission, 1320);
+      assert.ok(result.commissionPct < 0.001);
+    });
+
+    it('keeps commission and total cost monotonic across tier boundaries', () => {
+      for (const boundary of [100_000, 1_000_000]) {
+        const tradeValues = [boundary - 1, boundary, boundary + 1];
+        const results = tradeValues.map((tradeValue) => {
+          const { commission } = calcCommission(
+            { quantity: tradeValue, price: 1, side: 'buy' },
+            { model: 'tiered' }
+          );
+          return { commission, totalCost: tradeValue + commission };
+        });
+
+        assert.ok(results[1]!.commission >= results[0]!.commission);
+        assert.ok(results[2]!.commission >= results[1]!.commission);
+        assert.ok(results[1]!.totalCost >= results[0]!.totalCost);
+        assert.ok(results[2]!.totalCost >= results[1]!.totalCost);
+      }
     });
   });
 

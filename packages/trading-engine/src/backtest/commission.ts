@@ -75,26 +75,18 @@ export function calcPercentageCommission(
 }
 
 /**
- * Tiered commission model: rate decreases with volume.
- * Tiers based on monthly trading volume (simplified: per-trade).
+ * Progressive tiered commission model: the marginal rate decreases with volume.
+ * Tiers are based on per-trade value so total cost remains monotonic.
  */
 export function calcTieredCommission(
   input: CommissionInput,
   config: CommissionConfig
 ): CommissionResult {
   const tradeValue = input.quantity * input.price;
-
-  // Simplified tier structure
-  let rate: number;
-  if (tradeValue > 1_000_000) {
-    rate = 0.0005; // 0.05% for large trades
-  } else if (tradeValue > 100_000) {
-    rate = 0.0008; // 0.08% for medium trades
-  } else {
-    rate = 0.001; // 0.1% for small trades
-  }
-
-  const rawCommission = tradeValue * rate;
+  const firstTier = Math.min(tradeValue, 100_000) * 0.001;
+  const secondTier = Math.min(Math.max(tradeValue - 100_000, 0), 900_000) * 0.0008;
+  const thirdTier = Math.max(tradeValue - 1_000_000, 0) * 0.0005;
+  const rawCommission = firstTier + secondTier + thirdTier;
   const commission = applyCaps(rawCommission, config);
 
   return {

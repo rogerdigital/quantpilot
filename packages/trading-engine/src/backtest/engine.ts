@@ -117,6 +117,34 @@ type SymbolState = {
   history: number[];
 };
 
+function validateExternalBars(symbol: string, bars: OhlcvBar[]): void {
+  const dates = new Set<string>();
+
+  for (const bar of bars) {
+    const date = typeof bar?.time === 'string' && bar.time.length > 0 ? bar.time : '<unknown>';
+    if (date === '<unknown>') {
+      throw new RangeError(`Invalid external bar for ${symbol} at ${date}: time must be non-empty`);
+    }
+    if (dates.has(date)) {
+      throw new RangeError(`Invalid external bar for ${symbol} at ${date}: duplicate time`);
+    }
+    dates.add(date);
+
+    for (const field of ['open', 'high', 'low', 'close'] as const) {
+      if (!Number.isFinite(bar[field]) || bar[field] <= 0) {
+        throw new RangeError(
+          `Invalid external bar for ${symbol} at ${date}: ${field} must be finite and positive`
+        );
+      }
+    }
+    if (!Number.isFinite(bar.volume) || bar.volume < 0) {
+      throw new RangeError(
+        `Invalid external bar for ${symbol} at ${date}: volume must be finite and non-negative`
+      );
+    }
+  }
+}
+
 export function runBacktestEngine(config: BacktestConfig): BacktestResult {
   const {
     strategyId: _strategyId,
@@ -144,9 +172,9 @@ export function runBacktestEngine(config: BacktestConfig): BacktestResult {
   // Build per-symbol OHLCV maps
   const symbolStates: SymbolState[] = universe.map((symbol) => {
     // Use external bars if provided (from Alpaca), otherwise generate synthetic data
-    const rawBars: OhlcvBar[] = config.externalBars?.[symbol]
-      ? config.externalBars[symbol]
-      : generateHistoricalOhlcv(symbol, startDate, endDate);
+    const externalBars = config.externalBars?.[symbol];
+    if (externalBars) validateExternalBars(symbol, externalBars);
+    const rawBars: OhlcvBar[] = externalBars ?? generateHistoricalOhlcv(symbol, startDate, endDate);
     const bars = new Map(rawBars.map((b) => [b.time, b]));
     const tradingDates = rawBars.map((b) => b.time);
 

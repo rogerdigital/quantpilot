@@ -160,6 +160,38 @@ describe('runBacktestEngine invariants', () => {
     );
   });
 
+  it('fills the largest affordable quantity across a tiered commission boundary', () => {
+    const budget = 1_000_820.5;
+    const initialCapital = budget / 0.95;
+    const bars = [1, 2, 3, 4, 5, 6].map((day) => ({
+      time: `2024-01-0${day}`,
+      open: 1,
+      high: 1,
+      low: 1,
+      close: 1,
+      volume: 10_000_000,
+    }));
+
+    const result = runBacktestEngine({
+      ...baseConfig,
+      startDate: '2024-01-01',
+      endDate: '2024-01-06',
+      initialCapital,
+      universe: ['TIERED'],
+      buyThreshold: 0,
+      sellThreshold: -1,
+      maxPositionWeight: 1,
+      slippagePct: 0,
+      commissionPct: 0,
+      commissionModel: { model: 'tiered' },
+      externalBars: { TIERED: bars },
+    });
+
+    const expectedCost = 1_000_000 + 820;
+    assert.ok(Math.abs(result.equityCurve.at(-1)!.cash - (initialCapital - expectedCost)) < 0.001);
+    assert.equal(result.tradeCount, 1);
+  });
+
   it('produces identical results when mixed same-day orders have reversed universe order', () => {
     const barsFromCloses = (closes: number[]) =>
       closes.map((close, index) => {
@@ -280,5 +312,101 @@ describe('runBacktestEngine invariants', () => {
         `equity changed without a real price move on ${point.date}`
       );
     }
+  });
+
+  it('rejects invalid external OHLCV values with symbol and date context', () => {
+    const validBar = {
+      time: '2024-01-01',
+      open: 100,
+      high: 101,
+      low: 99,
+      close: 100,
+      volume: 10_000,
+    };
+    const invalidValues = [
+      ['open', Number.NaN],
+      ['high', Number.POSITIVE_INFINITY],
+      ['low', 0],
+      ['close', -1],
+      ['volume', -1],
+      ['volume', Number.NaN],
+    ] as const;
+
+    for (const [field, value] of invalidValues) {
+      assert.throws(
+        () =>
+          runBacktestEngine({
+            ...baseConfig,
+            universe: ['INVALID'],
+            externalBars: { INVALID: [{ ...validBar, [field]: value }] },
+          }),
+        (error: unknown) =>
+          error instanceof RangeError &&
+          error.message.includes('INVALID') &&
+          error.message.includes('2024-01-01') &&
+          error.message.includes(field)
+      );
+    }
+  });
+
+  it('rejects duplicate external bar dates instead of silently overwriting them', () => {
+    const bar = {
+      time: '2024-01-01',
+      open: 100,
+      high: 100,
+      low: 100,
+      close: 100,
+      volume: 10_000,
+    };
+
+    assert.throws(
+      () =>
+        runBacktestEngine({
+          ...baseConfig,
+          universe: ['DUPLICATE'],
+          externalBars: { DUPLICATE: [bar, { ...bar, close: 101 }] },
+        }),
+      (error: unknown) =>
+        error instanceof RangeError &&
+        error.message.includes('DUPLICATE') &&
+        error.message.includes('2024-01-01') &&
+        error.message.includes('duplicate')
+    );
+  });
+
+  it('carries the last adjusted close across a trailing data gap', () => {
+    const adjustedBars = [1, 2, 3, 4, 5, 6].map((day) => ({
+      time: `2024-01-0${day}`,
+      open: 100,
+      high: day === 6 ? 110 : 100,
+      low: 100,
+      close: day === 6 ? 110 : 100,
+      volume: 10_000,
+    }));
+    const calendarBars = [7, 8].map((day) => ({
+      time: `2024-01-0${day}`,
+      open: 50,
+      high: 50,
+      low: 50,
+      close: 50,
+      volume: 10_000,
+    }));
+
+    const result = runBacktestEngine({
+      ...baseConfig,
+      startDate: '2024-01-01',
+      endDate: '2024-01-08',
+      universe: ['ADJUSTED', 'CALENDAR'],
+      buyThreshold: 0,
+      sellThreshold: -1,
+      maxPositionWeight: 0.25,
+      slippagePct: 0,
+      commissionPct: 0,
+      externalBars: { ADJUSTED: adjustedBars, CALENDAR: calendarBars },
+    });
+
+    assert.equal(result.equityCurve[5]?.equity, 102_500);
+    assert.equal(result.equityCurve[6]?.equity, 102_500);
+    assert.equal(result.equityCurve[7]?.equity, 102_500);
   });
 });
