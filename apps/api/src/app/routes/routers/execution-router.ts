@@ -1,15 +1,16 @@
 import { writeForbiddenJson } from '../../../modules/auth/permission-catalog.js';
 import { hasPermission } from '../../../modules/auth/service.js';
 import {
+  applyExecutionAction,
   bulkUpdateExecutionPlans,
   getExecutionPlan,
   getExecutionWorkbench,
+  isExecutionAction,
   listBrokerAccountSnapshots,
   listBrokerExecutionEvents,
   listExecutionLedger,
   listExecutionPlans,
   listExecutionRuntimeEvents,
-  updateExecutionPlan,
 } from '../core-data.js';
 import type { GatewayRouteContext } from '../types.js';
 
@@ -43,7 +44,8 @@ export async function handleExecutionRoutes({
   if (req.method === 'POST' && reqUrl.pathname === '/api/execution/plans/bulk') {
     if (!(await requireApproval('run bulk execution actions'))) return true;
     const body = (await readJsonBody(req)) as Record<string, unknown> | undefined;
-    writeJson(res, 200, bulkUpdateExecutionPlans(body));
+    const result = bulkUpdateExecutionPlans(body);
+    writeJson(res, 'code' in result ? 400 : 200, result);
     return true;
   }
 
@@ -95,13 +97,18 @@ export async function handleExecutionRoutes({
 
   const planAction = reqUrl.pathname.match(/^\/api\/execution\/plans\/([^/]+)\/([^/]+)$/);
   if (req.method === 'POST' && planAction) {
-    if (!(await requireApproval(`run execution action ${planAction[2]}`))) return true;
+    const action = planAction[2];
+    if (!(await requireApproval(`run execution action ${action}`))) return true;
+    if (!isExecutionAction(action)) {
+      writeJson(res, 400, {
+        ok: false,
+        code: 'INVALID_EXECUTION_ACTION',
+        message: 'execution action is not supported',
+      });
+      return true;
+    }
     const body = (await readJsonBody(req)) as Record<string, unknown> | undefined;
-    const result = updateExecutionPlan(planAction[1], {
-      status: planAction[2],
-      lastAction: planAction[2],
-      metadata: body || {},
-    });
+    const result = applyExecutionAction(planAction[1], action, body || {});
     writeJson(res, result.ok ? 200 : 404, result);
     return true;
   }

@@ -3,6 +3,7 @@ import test from 'node:test';
 import { assessExecutionCandidate } from '../src/app/routes/core-data.js';
 import { createGatewayHandler } from '../src/gateways/alpaca.js';
 import { apiCache, shouldCache } from '../src/middleware/cache.js';
+import { signToken } from '../src/modules/auth/jwt-service.js';
 import {
   getKillSwitch,
   getRiskParameters,
@@ -229,4 +230,140 @@ test('execution assessment blocks invalid notionals', () => {
       summary: 'Execution notional must be a finite non-negative number.',
     });
   }
+});
+
+test('execution actions apply explicit state transitions and record action events', async () => {
+  const planId = 'plan-momentum-core';
+  const cases = [
+    {
+      action: 'approve',
+      expected: {
+        status: 'ready',
+        approvalState: 'not_required',
+        lifecycleStatus: 'routing',
+      },
+    },
+    {
+      action: 'cancel',
+      expected: {
+        status: 'blocked',
+        approvalState: 'not_required',
+        lifecycleStatus: 'cancelled',
+      },
+    },
+    {
+      action: 'reconcile',
+      expected: {
+        status: 'ready',
+        approvalState: 'not_required',
+        lifecycleStatus: 'reconciled',
+      },
+    },
+  ] as const;
+
+  let previous = {
+    status: 'ready',
+    approvalState: 'required',
+    lifecycleStatus: 'awaiting_approval',
+  };
+
+  for (const { action, expected } of cases) {
+    const response = await invokeGatewayRoute(handler, {
+      method: 'POST',
+      path: `/api/v1/execution/plans/${planId}/${action}`,
+      body: { reason: `${action} test` },
+    });
+    assert.equal(response.statusCode, 200, action);
+    assert.deepEqual(
+      {
+        status: response.json.plan.status,
+        approvalState: response.json.plan.approvalState,
+        lifecycleStatus: response.json.plan.lifecycleStatus,
+      },
+      expected
+    );
+    assert.deepEqual(response.json.plan.metadata, { reason: `${action} test` });
+
+    const detail = await invokeGatewayRoute(handler, {
+      path: `/api/v1/execution/plans/${planId}`,
+    });
+    const event = detail.json.runtimeEvents[0];
+    assert.equal(event.type, action);
+    assert.deepEqual(event.before, previous);
+    assert.deepEqual(event.after, expected);
+    assert.ok(Number.isFinite(Date.parse(event.createdAt)));
+    previous = expected;
+  }
+});
+
+test('execution actions reject unknown actions and preserve missing-plan 404s', async () => {
+  const detailBefore = await invokeGatewayRoute(handler, {
+    path: '/api/v1/execution/plans/plan-momentum-core',
+  });
+  const eventCount = detailBefore.json.runtimeEvents.length;
+
+  const unknown = await invokeGatewayRoute(handler, {
+    method: 'POST',
+    path: '/api/v1/execution/plans/plan-momentum-core/promote',
+    body: {},
+  });
+  assert.equal(unknown.statusCode, 400);
+  assert.equal(unknown.json.code, 'INVALID_EXECUTION_ACTION');
+
+  const detailAfter = await invokeGatewayRoute(handler, {
+    path: '/api/v1/execution/plans/plan-momentum-core',
+  });
+  assert.equal(detailAfter.json.runtimeEvents.length, eventCount);
+
+  const missing = await invokeGatewayRoute(handler, {
+    method: 'POST',
+    path: '/api/v1/execution/plans/missing/approve',
+    body: {},
+  });
+  assert.equal(missing.statusCode, 404);
+  assert.equal(missing.json.message, 'execution plan not found');
+});
+
+test('execution action permission checks precede action validation', async () => {
+  const previousSecret = process.env.JWT_SECRET;
+  process.env.JWT_SECRET = 'core-contracts-execution-secret';
+  try {
+    const token = await signToken({ userId: 'read-only-user', permissions: ['dashboard:read'] });
+    const response = await invokeGatewayRoute(handler, {
+      method: 'POST',
+      path: '/api/v1/execution/plans/plan-momentum-core/promote',
+      body: {},
+      headers: { authorization: `Bearer ${token}` },
+    });
+
+    assert.equal(response.statusCode, 403);
+    assert.equal(response.json.missingPermission, 'execution:approve');
+  } finally {
+    if (previousSecret === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = previousSecret;
+  }
+});
+
+test('bulk execution actions use the same transition and audit path', async () => {
+  const response = await invokeGatewayRoute(handler, {
+    method: 'POST',
+    path: '/api/v1/execution/plans/bulk',
+    body: {
+      action: 'cancel',
+      planIds: ['plan-momentum-core'],
+      actor: 'local-user',
+    },
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(response.json.updatedIds, ['plan-momentum-core']);
+  assert.equal(response.json.results[0].action, 'cancel');
+  assert.equal(response.json.results[0].lifecycleStatus, 'cancelled');
+
+  const detail = await invokeGatewayRoute(handler, {
+    path: '/api/v1/execution/plans/plan-momentum-core',
+  });
+  assert.equal(detail.json.plan.status, 'blocked');
+  assert.equal(detail.json.plan.lifecycleStatus, 'cancelled');
+  assert.equal(detail.json.runtimeEvents[0].type, 'cancel');
 });

@@ -10,6 +10,33 @@ const now = () => new Date().toISOString();
 
 type AnyRecord = Record<string, any>;
 
+type ExecutionStateSnapshot = Pick<
+  ExecutionPlanRecord,
+  'status' | 'approvalState' | 'lifecycleStatus'
+>;
+
+type ExecutionPlanPatch = Partial<ExecutionStateSnapshot> & {
+  metadata?: Record<string, unknown>;
+};
+
+const executionTransitions = {
+  approve: {
+    status: 'ready',
+    approvalState: 'not_required',
+    lifecycleStatus: 'routing',
+  },
+  cancel: {
+    status: 'blocked',
+    lifecycleStatus: 'cancelled',
+  },
+  reconcile: {
+    status: 'ready',
+    lifecycleStatus: 'reconciled',
+  },
+} as const satisfies Record<string, ExecutionPlanPatch>;
+
+export type ExecutionAction = keyof typeof executionTransitions;
+
 type ExecutionCandidateAssessment =
   | {
       riskStatus: 'blocked';
@@ -275,25 +302,97 @@ export function getExecutionWorkbench() {
   };
 }
 
-export function updateExecutionPlan(planId: string, patch: AnyRecord = {}) {
+function executionState(plan: ExecutionPlanRecord): ExecutionStateSnapshot {
+  return {
+    status: plan.status,
+    approvalState: plan.approvalState,
+    lifecycleStatus: plan.lifecycleStatus,
+  };
+}
+
+function updateExecutionPlan(planId: string, patch: ExecutionPlanPatch) {
   const plan = executionPlans.find((item) => item.id === planId);
-  if (!plan) return { ok: false, message: 'execution plan not found' };
+  if (!plan) return { ok: false as const, message: 'execution plan not found' };
   Object.assign(plan, patch, { updatedAt: now() });
+  return { ok: true as const, plan };
+}
+
+export function isExecutionAction(action: string): action is ExecutionAction {
+  return Object.hasOwn(executionTransitions, action);
+}
+
+export function applyExecutionAction(
+  planId: string,
+  action: ExecutionAction,
+  metadata: Record<string, unknown> = {}
+) {
+  const current = executionPlans.find((item) => item.id === planId);
+  if (!current) return { ok: false as const, message: 'execution plan not found' };
+
+  const before = executionState(current);
+  const result = updateExecutionPlan(planId, {
+    ...executionTransitions[action],
+    metadata,
+  });
+  if (!result.ok) return result;
+
+  const createdAt = now();
   runtimeEvents.unshift({
     id: `runtime-${Date.now()}`,
     executionPlanId: planId,
-    type: patch.status || 'updated',
-    createdAt: now(),
+    type: action,
+    before,
+    after: executionState(result.plan),
+    createdAt,
   });
-  return { ok: true, plan };
+  return result;
 }
 
 export function bulkUpdateExecutionPlans(payload: AnyRecord = {}) {
-  const ids = Array.isArray(payload.ids) ? payload.ids : executionPlans.map((item) => item.id);
-  const results = ids.map((id: string) =>
-    updateExecutionPlan(id, { status: payload.status || 'reviewed' })
-  );
-  return { ok: true, results };
+  const requestedAction = typeof payload.action === 'string' ? payload.action : '';
+  if (!isExecutionAction(requestedAction)) {
+    return {
+      ok: false as const,
+      code: 'INVALID_EXECUTION_ACTION' as const,
+      message: 'execution action is not supported',
+    };
+  }
+
+  const requestedIds = Array.isArray(payload.planIds)
+    ? payload.planIds
+    : Array.isArray(payload.ids)
+      ? payload.ids
+      : executionPlans.map((item) => item.id);
+  const planIds = requestedIds.filter((id: unknown): id is string => typeof id === 'string');
+  const metadata = typeof payload.actor === 'string' ? { actor: payload.actor } : {};
+  const results = planIds.map((planId) => {
+    const result = applyExecutionAction(planId, requestedAction, metadata);
+    return result.ok
+      ? {
+          planId,
+          ok: true as const,
+          action: requestedAction,
+          lifecycleStatus: result.plan.lifecycleStatus,
+          compensationStatus: '',
+          incidentId: '',
+        }
+      : {
+          planId,
+          ok: false as const,
+          action: requestedAction,
+          lifecycleStatus: '',
+          compensationStatus: '',
+          incidentId: '',
+          error: result.message,
+        };
+  });
+  const updatedIds = results.filter((result) => result.ok).map((result) => result.planId);
+  return {
+    ok: results.every((result) => result.ok),
+    action: requestedAction,
+    updatedIds,
+    results,
+  };
 }
 
 export function listExecutionRuntimeEvents(limit = 60) {
