@@ -1,5 +1,47 @@
-import type { AccountState, AppLocale, StockState } from '@shared-types/trading.ts';
+import type { AccountState, AppLocale, StockState, TradingState } from '@shared-types/trading.ts';
 import { copy } from './console.i18n.tsx';
+
+export type ControlPlaneViewState = 'loading' | 'error' | 'unavailable' | 'stale' | 'content';
+
+export const CONTROL_PLANE_STALE_MS = 60_000;
+
+export function controlPlaneViewState(
+  state: TradingState,
+  now = Date.now()
+): ControlPlaneViewState {
+  const status = state.controlPlane.lastStatus;
+  if (status === 'IDLE') return 'loading';
+  if (status === 'FAILED') return 'error';
+  if (status !== 'SUCCESS' || !state.controlPlane.lastSyncAt) return 'unavailable';
+
+  const lastSyncAt = new Date(state.controlPlane.lastSyncAt).getTime();
+  if (!Number.isFinite(lastSyncAt)) return 'unavailable';
+  if (now - lastSyncAt > CONTROL_PLANE_STALE_MS) return 'stale';
+  if (!state.integrationStatus.marketData.connected || !state.integrationStatus.broker.connected) {
+    return 'unavailable';
+  }
+  return 'content';
+}
+
+export function controlPlaneStateMessage(locale: AppLocale, viewState: ControlPlaneViewState) {
+  const messages = {
+    zh: {
+      loading: '等待首次同步',
+      error: '同步失败，当前运行状态未知。',
+      unavailable: '当前周期不可用',
+      stale: '最近同步已过期，请刷新后再依据这些数据操作。',
+      content: '',
+    },
+    en: {
+      loading: 'Waiting for first sync',
+      error: 'Synchronization failed. Runtime state is unknown.',
+      unavailable: 'Current cycle unavailable',
+      stale: 'The latest sync is stale. Refresh before acting on this data.',
+      content: '',
+    },
+  } as const;
+  return messages[locale][viewState];
+}
 
 export function fmtCurrency(value: number, locale: AppLocale = 'zh') {
   if (locale === 'en') {
@@ -141,7 +183,65 @@ export function connectionLabel(
   if (connected) return copy[locale].labels.online;
   if (localMirror) return copy[locale].labels.localMirror;
   if (degraded) return copy[locale].labels.degraded;
-  return copy[locale].labels.disabled;
+  return copy[locale].states.disconnected;
+}
+
+export function translateResearchStatus(locale: AppLocale, status: string | undefined) {
+  const normalized = String(status || 'unknown').toLowerCase();
+  const zhMap: Record<string, string> = {
+    active: '运行中',
+    archived: '已归档',
+    candidate: '候选',
+    completed: '已完成',
+    draft: '草稿',
+    failed: '失败',
+    live: copy.zh.states.live,
+    needs_review: '待复核',
+    paper: copy.zh.states.paper,
+    pending: '等待中',
+    queued: '已排队',
+    researching: '研究中',
+    running: '运行中',
+    unknown: copy.zh.states.unknown,
+  };
+  const enMap: Record<string, string> = {
+    active: 'Active',
+    archived: 'Archived',
+    candidate: 'Candidate',
+    completed: 'Completed',
+    draft: 'Draft',
+    failed: 'Failed',
+    live: copy.en.states.live,
+    needs_review: 'Needs Review',
+    paper: copy.en.states.paper,
+    pending: 'Pending',
+    queued: 'Queued',
+    researching: 'Researching',
+    running: 'Running',
+    unknown: copy.en.states.unknown,
+  };
+  return (locale === 'zh' ? zhMap : enMap)[normalized] || status || copy[locale].states.unknown;
+}
+
+export function formatAsyncError(
+  locale: AppLocale,
+  error: string | null | undefined,
+  zhFallback: string,
+  enFallback: string
+) {
+  if (locale === 'zh') return zhFallback;
+  return error || enFallback;
+}
+
+export function translateTradingMode(locale: AppLocale, mode: string | undefined) {
+  const normalized = String(mode || 'unknown').toLowerCase();
+  const labels: Record<string, string> = {
+    simulated: copy[locale].states.simulated,
+    paper: copy[locale].states.paper,
+    live: copy[locale].states.live,
+    unknown: copy[locale].states.unknown,
+  };
+  return labels[normalized] || mode || copy[locale].states.unknown;
 }
 
 export function monitoringTone(status: string | undefined) {
@@ -223,9 +323,14 @@ export function translateProviderLabel(locale: AppLocale, text: string) {
     locale === 'zh'
       ? {
           本地模拟行情: '本地模拟行情',
+          'Local Simulated Market Data': '本地模拟行情',
+          'Simulated Market': '模拟行情',
+          simulated: '模拟行情',
           'HTTP 行情网关': 'HTTP 行情网关',
           'Alpaca Market Data via Gateway': 'Alpaca 行情网关',
           '本地模拟 broker': '本地模拟 Broker',
+          'Local Simulated Broker': '本地模拟 Broker',
+          'Simulated Broker': '模拟 Broker',
           'HTTP Broker Gateway': 'HTTP Broker 网关',
           'Alpaca Trading API via Gateway': 'Alpaca 交易网关',
         }
@@ -245,6 +350,20 @@ export function translateRuntimeText(locale: AppLocale, text: string) {
   if (!text) return text;
   if (locale === 'zh') {
     return text
+      .replace('Market cycle synchronized.', '行情周期已同步。')
+      .replace('Broker cycle synchronized.', 'Broker 周期已同步。')
+      .replace('Using the local simulated market data stream.', '使用本地模拟行情流。')
+      .replace(
+        'Using the local simulated broker for execution and fills.',
+        '使用本地模拟 Broker 执行和撮合。'
+      )
+      .replace(
+        'Only the paper account is executing. Live execution is paused.',
+        '当前仅执行模拟盘，实盘执行已暂停。'
+      )
+      .replace(/Priority buys: (.+)/g, '优先买入：$1')
+      .replace(/Trim alert: (.+)/g, '减仓警报：$1')
+      .replace('No new strong buy signals in this cycle', '本周期没有新的强买入信号')
       .replace('Watch for engine review', '等待引擎评估')
       .replace('Add candidate', '加仓候选')
       .replace('Trim or exit', '减仓或退出')

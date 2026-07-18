@@ -6,10 +6,15 @@ import {
   resetRiskParametersToDefaults,
   saveRiskParameters,
 } from '../../../app/api/controlPlane.ts';
+import { AsyncState } from '../../../components/common/index.ts';
 import { SectionHeader } from '../../../components/layout/ConsoleChrome.tsx';
 import { useThemeContext } from '../../../hooks/ThemeProvider.tsx';
 import { copy, useLocale } from '../../../modules/console/console.i18n.tsx';
-import { translateRuntimeText } from '../../../modules/console/console.utils.ts';
+import {
+  translateProviderLabel,
+  translateRuntimeText,
+  translateTradingMode,
+} from '../../../modules/console/console.utils.ts';
 import {
   formatPermissionDisabled,
   formatPermissionError,
@@ -46,25 +51,29 @@ export function RiskParametersPanel({
   const [parameters, setParameters] = useState<RiskParameters | null>(null);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
-  const [error, setError] = useState('');
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [mutationError, setMutationError] = useState('');
+  const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
     let active = true;
+    setParameters(null);
+    setLoadFailed(false);
     fetchRiskParameters()
       .then((response) => {
         if (!active) return;
         setParameters(response.parameters);
-        setError('');
+        setLoadFailed(false);
       })
       .catch(() => {
         if (!active) return;
         setParameters(null);
-        setError(locale === 'zh' ? '风险参数加载失败。' : 'Failed to load risk parameters.');
+        setLoadFailed(true);
       });
     return () => {
       active = false;
     };
-  }, [locale]);
+  }, [refreshKey]);
 
   function updateParameter(field: RiskField, rawValue: string) {
     const value = Number(rawValue);
@@ -76,13 +85,13 @@ export function RiskParametersPanel({
     if (!parameters || !canReviewRisk || !validRiskParameters(parameters)) return;
     setSaving(true);
     setNotice('');
-    setError('');
+    setMutationError('');
     try {
       const response = await saveRiskParameters(parameters);
       setParameters(response.parameters);
       setNotice(locale === 'zh' ? '风险参数已保存。' : 'Risk parameters saved.');
     } catch (requestError) {
-      setError(
+      setMutationError(
         formatPermissionError(
           locale,
           requestError,
@@ -101,13 +110,13 @@ export function RiskParametersPanel({
     if (!canReviewRisk) return;
     setSaving(true);
     setNotice('');
-    setError('');
+    setMutationError('');
     try {
       const response = await resetRiskParametersToDefaults();
       setParameters(response.parameters);
       setNotice(locale === 'zh' ? '已恢复服务端默认值。' : 'Server defaults restored.');
     } catch (requestError) {
-      setError(
+      setMutationError(
         formatPermissionError(
           locale,
           requestError,
@@ -158,10 +167,23 @@ export function RiskParametersPanel({
         </div>
         <div className="panel-badge badge-info">SERVER</div>
       </div>
-      {!parameters && !error ? (
-        <div className="status-copy">{locale === 'zh' ? '加载中…' : 'Loading…'}</div>
+      {!parameters && !loadFailed ? (
+        <AsyncState
+          kind="loading"
+          message={locale === 'zh' ? '正在加载风险参数。' : 'Loading risk parameters.'}
+          locale={locale}
+          compact
+        />
       ) : null}
-      {error ? <div className="status-copy">{error}</div> : null}
+      {loadFailed && !parameters ? (
+        <AsyncState
+          kind="error"
+          message={locale === 'zh' ? '风险参数加载失败。' : 'Failed to load risk parameters.'}
+          locale={locale}
+          onRetry={() => setRefreshKey((current) => current + 1)}
+          compact
+        />
+      ) : null}
       {parameters ? (
         <>
           <div className="settings-form-grid">
@@ -212,6 +234,9 @@ export function RiskParametersPanel({
               {locale === 'zh' ? '恢复默认' : 'Reset Defaults'}
             </button>
             {notice ? <div className="status-copy">{notice}</div> : null}
+            {mutationError ? (
+              <AsyncState kind="error" message={mutationError} locale={locale} compact />
+            ) : null}
           </div>
           {!canReviewRisk ? (
             <div className="status-copy">
@@ -234,32 +259,31 @@ export function SettingsPage() {
   const theme = useThemeContext();
   const { state, hasPermission, actionGuardNotice, setMode, updateToggle } = useTradingSystem();
   const [runtimeHealth, setRuntimeHealth] = useState<RuntimeHealthSnapshot | null>(null);
-  const [runtimeHealthError, setRuntimeHealthError] = useState('');
+  const [runtimeHealthFailed, setRuntimeHealthFailed] = useState(false);
+  const [runtimeHealthRefreshKey, setRuntimeHealthRefreshKey] = useState(0);
   const canWriteStrategy = hasPermission('strategy:write');
   const canReviewRisk = hasPermission('risk:review');
   const canApproveExecution = hasPermission('execution:approve');
 
   useEffect(() => {
     let active = true;
+    setRuntimeHealth(null);
+    setRuntimeHealthFailed(false);
     fetchRuntimeHealth()
       .then((health) => {
         if (!active) return;
         setRuntimeHealth(health);
-        setRuntimeHealthError('');
+        setRuntimeHealthFailed(false);
       })
       .catch(() => {
         if (!active) return;
         setRuntimeHealth(null);
-        setRuntimeHealthError(
-          locale === 'zh'
-            ? '无法确认服务端实盘能力，实盘控制保持关闭。'
-            : 'Server live capability is unavailable. Live controls remain disabled.'
-        );
+        setRuntimeHealthFailed(true);
       });
     return () => {
       active = false;
     };
-  }, [locale]);
+  }, [runtimeHealthRefreshKey]);
 
   useEffect(() => {
     if (
@@ -273,6 +297,11 @@ export function SettingsPage() {
   }, [canApproveExecution, runtimeHealth, state.toggles.liveTrade, updateToggle]);
 
   const liveTradingEnabled = runtimeHealth?.liveTradingEnabled === true;
+  const runtimeHealthError = runtimeHealthFailed
+    ? locale === 'zh'
+      ? '无法确认服务端实盘能力，实盘控制保持关闭。'
+      : 'Server live capability is unavailable. Live controls remain disabled.'
+    : '';
   const liveTradingDisabledReason = liveTradingEnabled
     ? ''
     : runtimeHealth?.liveTradingDisabledReason ||
@@ -291,11 +320,29 @@ export function SettingsPage() {
         <div className="hero-card">
           <div className="card-eyebrow">{copy[locale].labels.routing}</div>
           <div className="mini-metric">{translateRuntimeText(locale, state.routeCopy)}</div>
-          <div className="mini-copy">
-            {runtimeHealth
-              ? `${runtimeHealth.brokerAdapter} · ${runtimeHealth.tradingMode}`
-              : liveTradingDisabledReason}
-          </div>
+          {runtimeHealth ? (
+            <div className="mini-copy">
+              {translateProviderLabel(locale, runtimeHealth.brokerAdapter)} ·{' '}
+              {translateTradingMode(locale, runtimeHealth.tradingMode)}
+            </div>
+          ) : runtimeHealthFailed ? (
+            <AsyncState
+              kind="error"
+              message={runtimeHealthError}
+              locale={locale}
+              onRetry={() => setRuntimeHealthRefreshKey((current) => current + 1)}
+              compact
+            />
+          ) : (
+            <AsyncState
+              kind="loading"
+              message={
+                locale === 'zh' ? '正在确认服务端运行能力。' : 'Checking server capabilities.'
+              }
+              locale={locale}
+              compact
+            />
+          )}
         </div>
       </section>
 

@@ -1,8 +1,11 @@
 import { UniverseTable } from '../../../components/business/ConsoleTables.tsx';
+import { AsyncState } from '../../../components/common/index.ts';
 import { ChartCanvas, SectionHeader } from '../../../components/layout/ConsoleChrome.tsx';
 import { copy, useLocale } from '../../../modules/console/console.i18n.tsx';
 import {
   connectionLabel,
+  controlPlaneStateMessage,
+  controlPlaneViewState,
   fmtDateTime,
   translateProviderLabel,
   translateRuntimeText,
@@ -10,25 +13,25 @@ import {
 import { useTradingSystem } from '../../../store/trading-system/TradingSystemProvider.tsx';
 
 export function MarketPage() {
-  const { state } = useTradingSystem();
+  const { state, refreshData } = useTradingSystem();
   const { locale } = useLocale();
-  const cycleReady =
-    state.cycle > 0 &&
-    state.controlPlane.lastStatus === 'SUCCESS' &&
-    Boolean(state.controlPlane.lastSyncAt) &&
-    state.integrationStatus.marketData.connected &&
-    state.integrationStatus.broker.connected;
-  const waitingLabel = locale === 'zh' ? '等待首次同步' : 'Waiting for first sync';
-  const unavailableLabel =
-    state.cycle > 0
-      ? locale === 'zh'
-        ? '当前周期不可用'
-        : 'Current cycle unavailable'
-      : waitingLabel;
+  const viewState = controlPlaneViewState(state);
   const market = state.integrationStatus.marketData;
-  const providerLabel = cycleReady
-    ? translateProviderLabel(locale, market.label || market.provider)
-    : unavailableLabel;
+  const providerLabel = translateProviderLabel(locale, market.label || market.provider);
+
+  if (viewState !== 'content') {
+    return (
+      <>
+        <SectionHeader routeKey="market" />
+        <AsyncState
+          kind={viewState}
+          message={controlPlaneStateMessage(locale, viewState)}
+          locale={locale}
+          onRetry={viewState === 'loading' ? undefined : refreshData}
+        />
+      </>
+    );
+  }
 
   return (
     <>
@@ -39,21 +42,26 @@ export function MarketPage() {
             <div>
               <div className="panel-title">{copy[locale].terms.marketPulse}</div>
               <div className="panel-copy">
-                {cycleReady
-                  ? locale === 'zh'
-                    ? '显示最近成功周期中的价格与信号。'
-                    : 'Prices and signals from the latest successful cycle.'
-                  : unavailableLabel}
+                {locale === 'zh'
+                  ? '显示最近成功周期中的价格与信号。'
+                  : 'Prices and signals from the latest successful cycle.'}
               </div>
             </div>
-            <div className={`panel-badge ${cycleReady ? 'badge-info' : 'badge-muted'}`}>
-              {cycleReady ? 'MARKET' : 'UNKNOWN'}
-            </div>
+            <div className="panel-badge badge-info">MARKET</div>
           </div>
-          {cycleReady ? (
+          {state.stockStates.length ? (
             <ChartCanvas kind="signal" />
           ) : (
-            <div className="status-copy">{unavailableLabel}</div>
+            <AsyncState
+              kind="empty"
+              message={
+                locale === 'zh'
+                  ? '当前股票池没有行情数据。'
+                  : 'No market data in the current universe.'
+              }
+              locale={locale}
+              compact
+            />
           )}
         </article>
         <article className="panel">
@@ -68,10 +76,8 @@ export function MarketPage() {
                   : 'State from the latest complete local runtime cycle.'}
               </div>
             </div>
-            <div
-              className={`panel-badge ${cycleReady && market.connected ? 'badge-info' : 'badge-muted'}`}
-            >
-              {cycleReady ? (market.connected ? 'ONLINE' : 'OFFLINE') : 'UNKNOWN'}
+            <div className={`panel-badge ${market.connected ? 'badge-info' : 'badge-muted'}`}>
+              {market.connected ? copy[locale].states.connected : copy[locale].states.disconnected}
             </div>
           </div>
           <div className="status-stack">
@@ -81,19 +87,13 @@ export function MarketPage() {
             </div>
             <div className="status-row">
               <span>{locale === 'zh' ? '连接状态' : 'Connectivity'}</span>
-              <strong>
-                {cycleReady ? connectionLabel(locale, market.connected, false) : unavailableLabel}
-              </strong>
+              <strong>{connectionLabel(locale, market.connected)}</strong>
             </div>
             <div className="status-row">
               <span>{locale === 'zh' ? '最近同步' : 'Last Sync'}</span>
-              <strong>
-                {cycleReady ? fmtDateTime(state.controlPlane.lastSyncAt, locale) : '--'}
-              </strong>
+              <strong>{fmtDateTime(state.controlPlane.lastSyncAt, locale)}</strong>
             </div>
-            <div className="status-copy">
-              {cycleReady ? translateRuntimeText(locale, market.message) : unavailableLabel}
-            </div>
+            <div className="status-copy">{translateRuntimeText(locale, market.message)}</div>
           </div>
         </article>
       </section>
@@ -109,11 +109,18 @@ export function MarketPage() {
                   : 'Prices, scores, and current decision posture.'}
               </div>
             </div>
-            <div className="panel-badge badge-muted">
-              {cycleReady ? state.stockStates.length : 0}
-            </div>
+            <div className="panel-badge badge-muted">{state.stockStates.length}</div>
           </div>
-          {cycleReady ? <UniverseTable /> : <div className="status-copy">{unavailableLabel}</div>}
+          {state.stockStates.length ? (
+            <UniverseTable />
+          ) : (
+            <AsyncState
+              kind="empty"
+              message={locale === 'zh' ? '当前股票池为空。' : 'The current universe is empty.'}
+              locale={locale}
+              compact
+            />
+          )}
         </article>
       </section>
     </>

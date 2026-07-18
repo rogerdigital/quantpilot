@@ -1,8 +1,10 @@
 import type { BacktestRunItem, BacktestWindowLabel } from '@shared-types/trading.ts';
 import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { AsyncState } from '../../components/common/index.ts';
 import { SectionHeader, TopMeta } from '../../components/layout/ConsoleChrome.tsx';
 import { useLocale } from '../../modules/console/console.i18n.tsx';
+import { formatAsyncError, translateResearchStatus } from '../../modules/console/console.utils.ts';
 import { useSyncedQuerySelection } from '../../modules/console/useSyncedQuerySelection.ts';
 import {
   formatPermissionDisabled,
@@ -105,6 +107,44 @@ function BacktestPage() {
     }
   }
 
+  if (loading || error) {
+    return (
+      <>
+        <SectionHeader routeKey="backtest" />
+        <AsyncState
+          kind={loading ? 'loading' : 'error'}
+          message={
+            loading
+              ? locale === 'zh'
+                ? '正在加载回测研究数据。'
+                : 'Loading backtest research data.'
+              : formatAsyncError(
+                  locale,
+                  error,
+                  '回测研究数据暂不可用。',
+                  'Backtest research data is unavailable.'
+                )
+          }
+          locale={locale}
+          onRetry={error ? retry : undefined}
+        />
+      </>
+    );
+  }
+
+  if (!strategies.length && !runs.length && !results.length) {
+    return (
+      <>
+        <SectionHeader routeKey="backtest" />
+        <AsyncState
+          kind="empty"
+          message={locale === 'zh' ? '暂无策略或回测记录。' : 'No strategies or backtest runs yet.'}
+          locale={locale}
+        />
+      </>
+    );
+  }
+
   return (
     <>
       <SectionHeader routeKey="backtest" />
@@ -204,53 +244,49 @@ function BacktestPage() {
           badge={String(runs.length)}
           terminal
         >
-          {loading ? (
-            <InspectionStatus>{locale === 'zh' ? '加载中…' : 'Loading…'}</InspectionStatus>
-          ) : null}
-          {!loading && error ? (
-            <InspectionStatus>
-              {error}{' '}
-              <button type="button" className="inline-action" onClick={retry}>
-                {locale === 'zh' ? '重试' : 'Retry'}
-              </button>
-            </InspectionStatus>
-          ) : null}
-          {!loading && !error && !runs.length ? (
-            <InspectionEmpty>
-              {locale === 'zh' ? '暂无回测记录。' : 'No backtest runs yet.'}
-            </InspectionEmpty>
-          ) : null}
-          {runs.map((run) => (
-            <InspectionSelectableRow
-              key={run.id}
-              leadTitle={run.strategyName}
-              leadCopy={`${run.windowLabel} · ${formatDateTime(run.completedAt ?? run.startedAt, locale)}`}
-              metrics={[
-                { label: locale === 'zh' ? '状态' : 'Status', value: run.status },
-                {
-                  label: locale === 'zh' ? '年化收益' : 'Annual Return',
-                  value: `${run.annualizedReturnPct.toFixed(1)}%`,
-                },
-                { label: 'Sharpe', value: run.sharpe.toFixed(2) },
-              ]}
-              actions={
-                <button
-                  type="button"
-                  className="inline-action"
-                  disabled={run.id === selectedRun?.id}
-                  onClick={() => setSelectedRunId(run.id)}
-                >
-                  {run.id === selectedRun?.id
-                    ? locale === 'zh'
-                      ? '已选择'
-                      : 'Selected'
-                    : locale === 'zh'
-                      ? '查看'
-                      : 'View'}
-                </button>
-              }
+          {!runs.length ? (
+            <AsyncState
+              kind="empty"
+              message={locale === 'zh' ? '当前没有回测记录。' : 'No backtest runs yet.'}
+              locale={locale}
+              compact
             />
-          ))}
+          ) : (
+            runs.map((run) => (
+              <InspectionSelectableRow
+                key={run.id}
+                leadTitle={run.strategyName}
+                leadCopy={`${run.windowLabel} · ${formatDateTime(run.completedAt ?? run.startedAt, locale)}`}
+                metrics={[
+                  {
+                    label: locale === 'zh' ? '状态' : 'Status',
+                    value: translateResearchStatus(locale, run.status),
+                  },
+                  {
+                    label: locale === 'zh' ? '年化收益' : 'Annual Return',
+                    value: `${run.annualizedReturnPct.toFixed(1)}%`,
+                  },
+                  { label: 'Sharpe', value: run.sharpe.toFixed(2) },
+                ]}
+                actions={
+                  <button
+                    type="button"
+                    className="inline-action"
+                    disabled={run.id === selectedRun?.id}
+                    onClick={() => setSelectedRunId(run.id)}
+                  >
+                    {run.id === selectedRun?.id
+                      ? locale === 'zh'
+                        ? '已选择'
+                        : 'Selected'
+                      : locale === 'zh'
+                        ? '查看'
+                        : 'View'}
+                  </button>
+                }
+              />
+            ))
+          )}
         </InspectionListPanel>
 
         <InspectionPanel
@@ -260,7 +296,7 @@ function BacktestPage() {
               ? '结果完全来自交易引擎，不接受客户端伪造指标。'
               : 'Metrics come from the trading engine and cannot be supplied by the client.'
           }
-          badge={selectedResult?.status ?? selectedRun?.status ?? '--'}
+          badge={translateResearchStatus(locale, selectedResult?.status ?? selectedRun?.status)}
         >
           {!selectedRun ? (
             <InspectionEmpty>

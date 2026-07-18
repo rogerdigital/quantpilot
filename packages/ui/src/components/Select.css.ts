@@ -24,9 +24,10 @@ export const trigger = style({
     '&:hover': {
       borderColor: colors.borderStrong,
     },
-    '&:focus': {
+    '&:focus-visible': {
       borderColor: colors.accent,
       outline: 'none',
+      boxShadow: 'var(--focus-ring, 0 0 0 2px rgba(79, 70, 229, 0.16))',
     },
   },
 });

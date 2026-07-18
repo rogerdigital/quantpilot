@@ -2,6 +2,8 @@ import type { AppLocale, TradingState } from '@shared-types/trading.ts';
 import { copy } from '../../../modules/console/console.i18n.tsx';
 import {
   connectionLabel,
+  controlPlaneStateMessage,
+  controlPlaneViewState,
   fmtDateTime,
   translateProviderLabel,
   translateRuntimeText,
@@ -13,19 +15,9 @@ type IntegrationSettingsPanelProps = {
 };
 
 export function IntegrationSettingsPanel({ locale, state }: IntegrationSettingsPanelProps) {
-  const cycleReady =
-    state.cycle > 0 &&
-    state.controlPlane.lastStatus === 'SUCCESS' &&
-    Boolean(state.controlPlane.lastSyncAt) &&
-    state.integrationStatus.marketData.connected &&
-    state.integrationStatus.broker.connected;
-  const waitingLabel = locale === 'zh' ? '等待首次同步' : 'Waiting for first sync';
-  const unavailableLabel =
-    state.cycle > 0
-      ? locale === 'zh'
-        ? '当前周期不可用'
-        : 'Current cycle unavailable'
-      : waitingLabel;
+  const viewState = controlPlaneViewState(state);
+  const cycleReady = viewState === 'content';
+  const unavailableLabel = controlPlaneStateMessage(locale, viewState);
   const marketProviderLabel = translateProviderLabel(
     locale,
     cycleReady
@@ -64,7 +56,9 @@ export function IntegrationSettingsPanel({ locale, state }: IntegrationSettingsP
           <strong>
             {translateProviderLabel(
               locale,
-              state.integrationStatus.broker.label || state.integrationStatus.broker.provider
+              cycleReady
+                ? state.integrationStatus.broker.label || state.integrationStatus.broker.provider
+                : unavailableLabel
             )}
           </strong>
         </div>
@@ -80,7 +74,9 @@ export function IntegrationSettingsPanel({ locale, state }: IntegrationSettingsP
         </div>
         <div className="status-copy">{translateRuntimeText(locale, marketMessage)}</div>
         <div className="status-copy">
-          {translateRuntimeText(locale, state.integrationStatus.broker.message)}
+          {cycleReady
+            ? translateRuntimeText(locale, state.integrationStatus.broker.message)
+            : unavailableLabel}
         </div>
       </div>
     </article>

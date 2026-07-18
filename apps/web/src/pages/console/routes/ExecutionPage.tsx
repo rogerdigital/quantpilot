@@ -3,9 +3,15 @@ import {
   OrdersTable,
   PositionsTable,
 } from '../../../components/business/ConsoleTables.tsx';
+import { AsyncState } from '../../../components/common/index.ts';
 import { SectionHeader } from '../../../components/layout/ConsoleChrome.tsx';
 import { useLocale } from '../../../modules/console/console.i18n.tsx';
-import { fmtDateTime } from '../../../modules/console/console.utils.ts';
+import {
+  fmtDateTime,
+  formatAsyncError,
+  translateProviderLabel,
+  translateRuntimeText,
+} from '../../../modules/console/console.utils.ts';
 import { useExecutionConsoleData } from '../../../modules/console/useExecutionConsoleData.ts';
 import { formatActionGuardNotice } from '../../../modules/permissions/permissionCopy.ts';
 import { useTradingSystem } from '../../../store/trading-system/TradingSystemProvider.tsx';
@@ -14,7 +20,9 @@ export function ExecutionPage() {
   const { state, approveLiveIntent, rejectLiveIntent, hasPermission, actionGuardNotice } =
     useTradingSystem();
   const { locale } = useLocale();
-  const { runtimeEvents, loading, error } = useExecutionConsoleData(state.controlPlane.lastSyncAt);
+  const { runtimeEvents, loading, error, retry } = useExecutionConsoleData(
+    state.controlPlane.lastSyncAt
+  );
   const canApproveExecution = hasPermission('execution:approve');
 
   return (
@@ -120,32 +128,48 @@ export function ExecutionPage() {
             <div className="panel-badge badge-muted">{runtimeEvents.length}</div>
           </div>
           {loading ? (
-            <div className="status-copy">
-              {locale === 'zh' ? '正在同步执行事件…' : 'Loading execution events…'}
+            <AsyncState
+              kind="loading"
+              message={locale === 'zh' ? '正在同步执行事件。' : 'Loading execution events.'}
+              locale={locale}
+              compact
+            />
+          ) : error ? (
+            <AsyncState
+              kind="error"
+              message={formatAsyncError(
+                locale,
+                error,
+                '执行事件暂不可用。',
+                'Execution events are unavailable.'
+              )}
+              locale={locale}
+              onRetry={retry}
+              compact
+            />
+          ) : !runtimeEvents.length ? (
+            <AsyncState
+              kind="empty"
+              message={locale === 'zh' ? '当前没有执行事件。' : 'No execution events are recorded.'}
+              locale={locale}
+              compact
+            />
+          ) : (
+            <div className="status-stack">
+              {runtimeEvents.map((event) => (
+                <div className="status-row" key={event.id}>
+                  <span>
+                    {translateRuntimeText(locale, event.message) ||
+                      `${locale === 'zh' ? '周期' : 'Cycle'} ${event.cycle}`}
+                  </span>
+                  <strong>
+                    {translateProviderLabel(locale, event.brokerAdapter)} ·{' '}
+                    {fmtDateTime(event.createdAt, locale)}
+                  </strong>
+                </div>
+              ))}
             </div>
-          ) : null}
-          {error ? (
-            <div className="status-copy">
-              {locale === 'zh' ? '执行事件暂不可用。' : 'Execution events are unavailable.'}
-            </div>
-          ) : null}
-          <div className="status-stack">
-            {runtimeEvents.map((event) => (
-              <div className="status-row" key={event.id}>
-                <span>
-                  {event.message || `${locale === 'zh' ? '周期' : 'Cycle'} ${event.cycle}`}
-                </span>
-                <strong>
-                  {event.brokerAdapter} · {fmtDateTime(event.createdAt, locale)}
-                </strong>
-              </div>
-            ))}
-            {!loading && !error && !runtimeEvents.length ? (
-              <div className="status-copy">
-                {locale === 'zh' ? '当前没有执行事件。' : 'No execution events are recorded.'}
-              </div>
-            ) : null}
-          </div>
+          )}
         </article>
       </section>
     </>

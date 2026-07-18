@@ -4,6 +4,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { AsyncState } from '../components/common/AsyncState.tsx';
 import { ExecutionPage } from './console/routes/ExecutionPage.tsx';
 import { MarketPage } from './console/routes/MarketPage.tsx';
 import { OverviewPage } from './console/routes/OverviewPage.tsx';
@@ -12,7 +13,7 @@ import { TradingPage } from './trading/TradingPage.tsx';
 
 const mockGoToSettings = vi.fn();
 let mockCycle = 1;
-let mockLastSyncAt = '2026-06-14T10:00:00.000Z';
+let mockLastSyncAt = new Date().toISOString();
 let mockLastStatus = 'SUCCESS';
 let mockEngineStatus = 'LIVE EXECUTION';
 let mockMarketConnected = true;
@@ -102,6 +103,7 @@ vi.mock('../store/trading-system/TradingSystemProvider.tsx', () => ({
     cancelLiveOrder: vi.fn(),
     hasPermission: () => true,
     actionGuardNotice: null,
+    refreshData: vi.fn(),
   }),
 }));
 
@@ -205,7 +207,7 @@ vi.mock('../modules/console/trading.service.ts', () => ({
 describe('UI workflow polish', () => {
   beforeEach(() => {
     mockCycle = 1;
-    mockLastSyncAt = '2026-06-14T10:00:00.000Z';
+    mockLastSyncAt = new Date().toISOString();
     mockLastStatus = 'SUCCESS';
     mockEngineStatus = 'LIVE EXECUTION';
     mockMarketConnected = true;
@@ -223,6 +225,7 @@ describe('UI workflow polish', () => {
   it('keeps dashboard state unknown before the first successful cycle', () => {
     mockCycle = 0;
     mockLastSyncAt = '';
+    mockLastStatus = 'IDLE';
     mockEngineStatus = 'LIVE EXECUTION';
     mockMarketConnected = true;
     mockBrokerConnected = true;
@@ -247,17 +250,40 @@ describe('UI workflow polish', () => {
     expect(html).not.toContain('LIVE EXECUTION');
   });
 
+  it('shows an error instead of loading when the first synchronization fails', () => {
+    mockCycle = 0;
+    mockLastSyncAt = '';
+    mockLastStatus = 'FAILED';
+
+    const html = renderToStaticMarkup(<OverviewPage />);
+
+    expect(html).toContain('同步失败');
+    expect(html).toContain('重试');
+    expect(html).not.toContain('等待首次同步');
+  });
+
+  it('marks a successful but expired control-plane snapshot as stale', () => {
+    mockLastSyncAt = new Date(Date.now() - 61_000).toISOString();
+
+    const html = renderToStaticMarkup(<MarketPage />);
+
+    expect(html).toContain('数据已过期');
+    expect(html).toContain('最近同步已过期');
+    expect(html).not.toContain('Simulated Market');
+  });
+
   it('shows only truthful market price and provider surfaces', () => {
     const html = renderToStaticMarkup(<MarketPage />);
 
-    expect(html).toContain('Simulated Market');
-    expect(html).toContain('Market cycle synchronized.');
+    expect(html).toContain('模拟行情');
+    expect(html).toContain('行情周期已同步。');
     expect(html).not.toMatch(/Level 2|Order Book|Depth Chart|实时更新|Bid Size|Ask Size/);
   });
 
   it('keeps market provider identity unknown before the first successful cycle', () => {
     mockCycle = 0;
     mockLastSyncAt = '';
+    mockLastStatus = 'IDLE';
     const html = renderToStaticMarkup(<MarketPage />);
 
     expect(html).toContain('等待首次同步');
@@ -271,6 +297,7 @@ describe('UI workflow polish', () => {
     expect(html).toContain('data-trading-decision-strip="true"');
     expect(html).toContain('风险预检');
     expect(html).not.toContain('今日信号');
+    expect(html).not.toContain('++5.00%');
   });
 
   it('keeps symbol selection available when the watchlist is hidden', () => {
@@ -321,6 +348,25 @@ describe('UI workflow polish', () => {
     expect(html).toContain('3');
   });
 
+  it('does not claim approval is required when risk events alone cause a warning', () => {
+    const html = renderToStaticMarkup(
+      <RiskCommandSummary
+        locale="zh"
+        postureStatus="warn"
+        postureTitle="存在风险事件"
+        postureDetail="需要复核当前风险事件。"
+        killSwitchActive={false}
+        approvalRequired={0}
+        blockedExecutions={0}
+        openRiskEvents={1}
+        brokerConnected={true}
+      />
+    );
+
+    expect(html).toContain('需要关注');
+    expect(html).not.toContain('需要审批');
+  });
+
   it('limits execution to approvals, orders, positions, and events', () => {
     const html = renderToStaticMarkup(
       <MemoryRouter>
@@ -337,5 +383,39 @@ describe('UI workflow polish', () => {
     expect(html).not.toMatch(
       /Workflow|Scheduler|Worker|Notification Center|Incident|Smart Router|Algo Orders/
     );
+  });
+});
+
+describe('shared async states', () => {
+  it('renders icon, text label, heading, and message for every state kind', () => {
+    const cases = [
+      ['loading', 'Loading market data'],
+      ['error', 'Market data unavailable'],
+      ['empty', 'No execution plans'],
+      ['stale', 'Last sync is stale'],
+      ['unavailable', 'Account management is unavailable'],
+    ] as const;
+
+    for (const [kind, message] of cases) {
+      const html = renderToStaticMarkup(<AsyncState kind={kind} message={message} locale="en" />);
+      expect(html).toContain(`data-async-kind="${kind}"`);
+      expect(html).toContain('data-async-icon="true"');
+      expect(html).toContain('data-async-label="true"');
+      expect(html).toContain('<h3');
+      expect(html).toContain(message);
+    }
+  });
+
+  it('offers retry only when a retry callback is provided', () => {
+    const retry = vi.fn();
+    const { rerender } = render(
+      <AsyncState kind="error" message="Market data unavailable" locale="en" onRetry={retry} />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(retry).toHaveBeenCalledOnce();
+
+    rerender(<AsyncState kind="empty" message="No data" locale="en" />);
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
   });
 });

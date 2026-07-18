@@ -17,6 +17,7 @@ export const panelHeaderContent = style({
 });
 
 export const panelHeaderTitle = style({
+  margin: 0,
   font: '600 16px/1.3 var(--font-display)',
   color: 'var(--text-strong)',
 });

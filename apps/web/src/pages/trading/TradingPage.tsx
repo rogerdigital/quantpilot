@@ -1,13 +1,14 @@
 import { useRef, useState } from 'react';
 import { CandlestickChart } from '../../components/charts/CandlestickChart.tsx';
-import { PriceFlash, SignalAlert } from '../../components/common/index.ts';
-import { EmptyState, SectionHeader, TabPanel } from '../../components/layout/ConsoleChrome.tsx';
+import { AsyncState, PriceFlash, SignalAlert } from '../../components/common/index.ts';
+import { SectionHeader, TabPanel } from '../../components/layout/ConsoleChrome.tsx';
 import { useOhlcvData } from '../../hooks/useOhlcvData.ts';
 import { copy, useLocale } from '../../modules/console/console.i18n.tsx';
 import {
   fmtCurrency,
   fmtDateTime,
   fmtPct,
+  formatAsyncError,
   translateOrderStatus,
   translateSide,
   translateSignal,
@@ -106,7 +107,12 @@ export function TradingPage() {
   const holdCount = state.stockStates.filter((s) => s.signal === 'HOLD').length;
   const sellCount = state.stockStates.filter((s) => s.signal === 'SELL').length;
 
-  const { bars: ohlcvData } = useOhlcvData(selectedSymbol, timeframe);
+  const {
+    bars: ohlcvData,
+    loading: ohlcvLoading,
+    error: ohlcvError,
+    retry: retryOhlcv,
+  } = useOhlcvData(selectedSymbol, timeframe);
 
   const allOrders = [
     ...state.accounts.live.orders.map((o) => ({ ...o, account: 'live' as const })),
@@ -204,7 +210,12 @@ export function TradingPage() {
           <div className={watchlistHead}>{locale === 'zh' ? '监控列表' : 'Watchlist'}</div>
           <div className={watchlistList}>
             {state.stockStates.length === 0 ? (
-              <EmptyState message={locale === 'zh' ? '无标的' : 'No symbols'} />
+              <AsyncState
+                kind="empty"
+                message={locale === 'zh' ? '监控列表中没有标的。' : 'No symbols in the watchlist.'}
+                locale={locale}
+                compact
+              />
             ) : (
               state.stockStates.map((stock) => {
                 const chg = ((stock.price - stock.prevClose) / stock.prevClose) * 100;
@@ -289,10 +300,7 @@ export function TradingPage() {
                 <span className={tradingHeaderPrice}>
                   {selectedStock ? <PriceFlash value={selectedStock.price} precision={2} /> : '--'}
                 </span>
-                <span className={tradingHeaderChange[changeTone]}>
-                  {priceChange >= 0 ? '+' : ''}
-                  {fmtPct(priceChange)}
-                </span>
+                <span className={tradingHeaderChange[changeTone]}>{fmtPct(priceChange)}</span>
               </div>
               <div
                 style={{
@@ -350,7 +358,38 @@ export function TradingPage() {
 
           <div className={chartBody}>
             <div className={chartFrame}>
-              <CandlestickChart data={ohlcvData} timeframe={timeframe} />
+              {ohlcvLoading ? (
+                <AsyncState
+                  kind="loading"
+                  message={locale === 'zh' ? '正在加载 K 线数据。' : 'Loading chart data.'}
+                  locale={locale}
+                  compact
+                />
+              ) : ohlcvError ? (
+                <AsyncState
+                  kind="error"
+                  message={formatAsyncError(
+                    locale,
+                    ohlcvError,
+                    'K 线数据暂不可用。',
+                    'Chart data is unavailable.'
+                  )}
+                  locale={locale}
+                  onRetry={retryOhlcv}
+                  compact
+                />
+              ) : !ohlcvData.length ? (
+                <AsyncState
+                  kind="empty"
+                  message={
+                    locale === 'zh' ? '当前标的没有 K 线数据。' : 'No chart data for this symbol.'
+                  }
+                  locale={locale}
+                  compact
+                />
+              ) : (
+                <CandlestickChart data={ohlcvData} timeframe={timeframe} />
+              )}
             </div>
 
             <div className={chartSignalStrip}>
@@ -568,7 +607,12 @@ export function TradingPage() {
               content: (
                 <div className={blotterBody}>
                   {allPositions.length === 0 ? (
-                    <EmptyState message={copy[locale].terms.noPositions} />
+                    <AsyncState
+                      kind="empty"
+                      message={copy[locale].terms.noPositions}
+                      locale={locale}
+                      compact
+                    />
                   ) : (
                     <div className="focus-list focus-list-terminal">
                       {allPositions.map((pos, i) => (
@@ -607,7 +651,12 @@ export function TradingPage() {
               content: (
                 <div className={blotterBody}>
                   {allOrders.length === 0 ? (
-                    <EmptyState message={copy[locale].terms.noOrders} />
+                    <AsyncState
+                      kind="empty"
+                      message={copy[locale].terms.noOrders}
+                      locale={locale}
+                      compact
+                    />
                   ) : (
                     <div className="focus-list focus-list-terminal">
                       {allOrders.map((order, i) => (

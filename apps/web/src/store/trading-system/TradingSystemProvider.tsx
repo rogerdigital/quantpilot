@@ -251,6 +251,7 @@ export function TradingSystemProvider({ children }: { children: React.ReactNode 
         session,
         hasPermission,
         refreshSession,
+        refreshData: runCycle,
         actionGuardNotice,
         clearActionGuardNotice: () => setActionGuardNotice(null),
         setMode,

@@ -72,6 +72,11 @@ globalStyle('.overview-hero-grid', {
 
 globalStyle('.hero-grid.two-up', {
   gridTemplateColumns: '1fr 1fr',
+  '@media': {
+    '(max-width: 1180px)': {
+      gridTemplateColumns: '1fr',
+    },
+  },
 } as any);
 
 /* Staggered entrance for grid children */

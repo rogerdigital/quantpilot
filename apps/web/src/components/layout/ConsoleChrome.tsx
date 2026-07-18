@@ -9,6 +9,8 @@ import {
 } from '../../modules/console/console.routes.tsx';
 import {
   connectionLabel,
+  controlPlaneStateMessage,
+  controlPlaneViewState,
   integrationTone,
   translateEngineStatus,
   translateMode,
@@ -276,22 +278,11 @@ export function GlobalToolbar({
   const localeMenuRef = useRef<HTMLDivElement | null>(null);
   const themeMenuRef = useRef<HTMLDivElement | null>(null);
   const localeLabel = locale === 'zh' ? '中文' : 'English';
-  const cycleReady =
-    state.cycle > 0 &&
-    state.controlPlane.lastStatus === 'SUCCESS' &&
-    Boolean(state.controlPlane.lastSyncAt) &&
-    state.integrationStatus.marketData.connected &&
-    state.integrationStatus.broker.connected;
+  const viewState = controlPlaneViewState(state);
+  const cycleReady = viewState === 'content';
   const marketConnected = cycleReady && state.integrationStatus.marketData.connected;
-  const marketDegraded = cycleReady && !marketConnected;
-  const unavailableLabel =
-    state.cycle > 0
-      ? locale === 'zh'
-        ? '当前周期不可用'
-        : 'Current cycle unavailable'
-      : locale === 'zh'
-        ? '等待首次同步'
-        : 'Waiting for first sync';
+  const marketDegraded = !cycleReady && (viewState === 'stale' || viewState === 'error');
+  const unavailableLabel = controlPlaneStateMessage(locale, viewState);
 
   useEffect(() => {
     if (!localeOpen) return;
@@ -350,7 +341,7 @@ export function GlobalToolbar({
         <button
           type="button"
           className={`toolbar-pill toolbar-pill-button tone-${
-            cycleReady ? integrationTone(marketConnected, marketDegraded) : 'muted'
+            cycleReady ? integrationTone(marketConnected) : marketDegraded ? 'warn' : 'muted'
           }`}
           onClick={() => goToSettings('integrations')}
         >
@@ -369,7 +360,9 @@ export function GlobalToolbar({
           className={`toolbar-pill toolbar-pill-button tone-${
             cycleReady
               ? integrationTone(state.integrationStatus.broker.connected, false, true)
-              : 'muted'
+              : marketDegraded
+                ? 'warn'
+                : 'muted'
           }`}
           onClick={() => goToSettings('integrations')}
         >

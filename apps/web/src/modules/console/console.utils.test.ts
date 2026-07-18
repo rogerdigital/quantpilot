@@ -1,5 +1,24 @@
+import type { TradingState } from '@shared-types/trading.ts';
 import { describe, expect, it } from 'vitest';
-import { fmtCurrency, fmtCurrencyCompact, fmtPct } from './console.utils.ts';
+import {
+  controlPlaneViewState,
+  fmtCurrency,
+  fmtCurrencyCompact,
+  fmtPct,
+  formatAsyncError,
+  translateResearchStatus,
+  translateRuntimeText,
+} from './console.utils.ts';
+
+function runtimeState(status: string, lastSyncAt = '', connected = false): TradingState {
+  return {
+    controlPlane: { lastStatus: status, lastSyncAt },
+    integrationStatus: {
+      marketData: { connected },
+      broker: { connected },
+    },
+  } as TradingState;
+}
 
 describe('fmtCurrency', () => {
   it('uses ¥ for Chinese locale', () => {
@@ -60,5 +79,59 @@ describe('fmtPct', () => {
 
   it('shows negative sign', () => {
     expect(fmtPct(-2.1)).toBe('-2.10%');
+  });
+});
+
+describe('controlPlaneViewState', () => {
+  it('distinguishes first-load failures from loading', () => {
+    expect(controlPlaneViewState(runtimeState('IDLE'))).toBe('loading');
+    expect(controlPlaneViewState(runtimeState('FAILED'))).toBe('error');
+  });
+
+  it('marks old successful snapshots as stale', () => {
+    const now = Date.now();
+    const state = runtimeState('SUCCESS', new Date(now - 61_000).toISOString(), true);
+
+    expect(controlPlaneViewState(state, now)).toBe('stale');
+  });
+
+  it('requires complete provider connectivity for content', () => {
+    const now = Date.now();
+    const fresh = new Date(now).toISOString();
+
+    expect(controlPlaneViewState(runtimeState('SUCCESS', fresh, true), now)).toBe('content');
+    expect(controlPlaneViewState(runtimeState('DEGRADED', fresh), now)).toBe('unavailable');
+  });
+});
+
+describe('translateRuntimeText', () => {
+  it('localizes current English decision summaries for Chinese UI', () => {
+    expect(translateRuntimeText('zh', 'Trim alert: MSFT')).toBe('减仓警报：MSFT');
+    expect(translateRuntimeText('zh', 'No new strong buy signals in this cycle')).toBe(
+      '本周期没有新的强买入信号'
+    );
+    expect(
+      translateRuntimeText('zh', 'Only the paper account is executing. Live execution is paused.')
+    ).toBe('当前仅执行模拟盘，实盘执行已暂停。');
+  });
+});
+
+describe('localized status and error copy', () => {
+  it('covers every research workflow status used by current contracts', () => {
+    expect(
+      ['draft', 'researching', 'candidate', 'paper', 'live', 'archived'].map((status) =>
+        translateResearchStatus('zh', status)
+      )
+    ).toEqual(['草稿', '研究中', '候选', '模拟盘', '实盘', '已归档']);
+    expect(translateResearchStatus('zh', 'needs_review')).toBe('待复核');
+  });
+
+  it('keeps backend details in English but uses localized safe copy in Chinese', () => {
+    expect(formatAsyncError('zh', 'upstream ECONNREFUSED', '加载失败。', 'Load failed.')).toBe(
+      '加载失败。'
+    );
+    expect(formatAsyncError('en', 'upstream unavailable', '加载失败。', 'Load failed.')).toBe(
+      'upstream unavailable'
+    );
   });
 });

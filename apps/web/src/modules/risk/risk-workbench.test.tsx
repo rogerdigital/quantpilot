@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useRiskWorkbench } from './useRiskWorkbench.ts';
@@ -16,7 +16,7 @@ describe('useRiskWorkbench', () => {
     vi.clearAllMocks();
   });
 
-  it('clears a previous healthy snapshot while a refresh is pending', async () => {
+  it('keeps a previous healthy snapshot visible while a background refresh is pending', async () => {
     const healthy = {
       ok: true,
       generatedAt: '2026-06-14T10:00:00.000Z',
@@ -45,8 +45,39 @@ describe('useRiskWorkbench', () => {
     mockFetchRiskWorkbench.mockReturnValueOnce(new Promise(() => undefined));
     rerender({ refreshKey: 'second' });
 
-    await waitFor(() => expect(result.current.loading).toBe(true));
-    expect(result.current.data).toBeNull();
+    expect(result.current.loading).toBe(false);
+    expect(result.current.data).toEqual(healthy);
+  });
+
+  it('retries a failed request from the hook action', async () => {
+    const healthy = {
+      ok: true,
+      generatedAt: new Date().toISOString(),
+      posture: { status: 'healthy', title: 'Clear', detail: 'No blockers.' },
+      summary: {
+        openRiskEvents: 0,
+        approvalRequired: 0,
+        blockedExecutions: 0,
+        brokerConnected: true,
+      },
+      parameters: {
+        maxPositionWeightPct: 20,
+        maxDailyLossPct: 3,
+        maxDrawdownPct: 10,
+        requireApprovalAboveNotional: 25000,
+      },
+      killSwitch: { active: false, activatedAt: null, activatedBy: null, reason: null },
+      events: [],
+    };
+    mockFetchRiskWorkbench.mockRejectedValueOnce(new Error('offline'));
+    const { result } = renderHook(() => useRiskWorkbench());
+    await waitFor(() => expect(result.current.error).toBe('offline'));
+
+    mockFetchRiskWorkbench.mockResolvedValueOnce(healthy);
+    act(() => result.current.retry());
+
+    await waitFor(() => expect(result.current.data).toEqual(healthy));
+    expect(mockFetchRiskWorkbench).toHaveBeenCalledTimes(2);
   });
 });
 

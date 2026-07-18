@@ -6,12 +6,14 @@ type UseOhlcvDataResult = {
   bars: OhlcvBar[];
   loading: boolean;
   error: string | null;
+  retry: () => void;
 };
 
 export function useOhlcvData(symbol: string, timeframe: string, limit = 100): UseOhlcvDataResult {
   const [bars, setBars] = useState<OhlcvBar[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [retryKey, setRetryKey] = useState(0);
 
   useEffect(() => {
     if (!symbol) return;
@@ -37,7 +39,7 @@ export function useOhlcvData(symbol: string, timeframe: string, limit = 100): Us
     return () => {
       cancelled = true;
     };
-  }, [symbol, timeframe, limit]);
+  }, [symbol, timeframe, limit, retryKey]);
 
-  return { bars, loading, error };
+  return { bars, loading, error, retry: () => setRetryKey((current) => current + 1) };
 }

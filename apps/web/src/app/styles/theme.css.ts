@@ -54,6 +54,7 @@ globalStyle(':root', {
   '--on-sell': '#ffffff',
   '--on-danger': '#ffffff',
   '--accent-subtle': 'rgba(79, 70, 229, 0.06)',
+  '--focus-ring': '0 0 0 2px rgba(79, 70, 229, 0.16)',
   '--gradient-hero': 'linear-gradient(135deg, var(--panel) 0%, var(--panel-frame) 100%)',
 
   /* Fonts */
@@ -161,6 +162,7 @@ globalStyle(darkSelector, {
   '--accent-indigo-hover': '#6366f1',
   '--accent-live': '#818cf8',
   '--accent': 'var(--accent-live)',
+  '--accent-subtle': 'rgba(129, 140, 248, 0.10)',
   '--accent-2': '#38bdf8',
   '--accent-3': '#a78bfa',
 
@@ -180,6 +182,7 @@ globalStyle(darkSelector, {
   '--on-buy': '#052e1b',
   '--on-sell': '#ffffff',
   '--on-danger': '#ffffff',
+  '--focus-ring': '0 0 0 2px rgba(129, 140, 248, 0.22)',
 
   '--shadow': '0 12px 40px rgba(0, 0, 0, 0.4), 0 4px 12px rgba(0, 0, 0, 0.3)',
   '--shadow-soft': '0 4px 16px rgba(0, 0, 0, 0.3)',

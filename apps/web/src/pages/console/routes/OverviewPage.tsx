@@ -1,12 +1,18 @@
+import { AsyncState } from '../../../components/common/index.ts';
 import { SectionHeader } from '../../../components/layout/ConsoleChrome.tsx';
 import { useSummary } from '../../../modules/console/console.hooks.ts';
 import { useLocale } from '../../../modules/console/console.i18n.tsx';
 import {
   connectionLabel,
+  controlPlaneStateMessage,
+  controlPlaneViewState,
   fmtCurrency,
   fmtDateTime,
   fmtPct,
   translateEngineStatus,
+  translateMode,
+  translateRiskLevel,
+  translateRuntimeText,
 } from '../../../modules/console/console.utils.ts';
 import { useTradingSystem } from '../../../store/trading-system/TradingSystemProvider.tsx';
 import {
@@ -17,24 +23,24 @@ import {
 } from './OverviewPage.css.ts';
 
 export function OverviewPage() {
-  const { state } = useTradingSystem();
+  const { state, refreshData } = useTradingSystem();
   const { locale } = useLocale();
   const { paper, live, totalNav, totalPnlPct, positionCount } = useSummary();
-  const cycleReady =
-    state.cycle > 0 &&
-    state.controlPlane.lastStatus === 'SUCCESS' &&
-    Boolean(state.controlPlane.lastSyncAt) &&
-    state.integrationStatus.marketData.connected &&
-    state.integrationStatus.broker.connected;
-  const waitingLabel = locale === 'zh' ? '等待首次同步' : 'Waiting for first sync';
-  const unavailableLabel =
-    state.cycle > 0
-      ? locale === 'zh'
-        ? '当前周期不可用'
-        : 'Current cycle unavailable'
-      : waitingLabel;
-  const marketConnected = cycleReady && state.integrationStatus.marketData.connected;
-  const brokerConnected = cycleReady && state.integrationStatus.broker.connected;
+  const viewState = controlPlaneViewState(state);
+
+  if (viewState !== 'content') {
+    return (
+      <>
+        <SectionHeader routeKey="overview" />
+        <AsyncState
+          kind={viewState}
+          message={controlPlaneStateMessage(locale, viewState)}
+          locale={locale}
+          onRetry={viewState === 'loading' ? undefined : refreshData}
+        />
+      </>
+    );
+  }
 
   return (
     <>
@@ -60,7 +66,8 @@ export function OverviewPage() {
             <span className="kpi-label">{locale === 'zh' ? '持仓' : 'Positions'}</span>
             <span className="kpi-value">{positionCount}</span>
             <span className="kpi-sub">
-              Paper {paper.exposure.toFixed(1)}% / Live {live.exposure.toFixed(1)}%
+              {locale === 'zh' ? '模拟' : 'Paper'} {paper.exposure.toFixed(1)}% /{' '}
+              {locale === 'zh' ? '实盘' : 'Live'} {live.exposure.toFixed(1)}%
             </span>
           </div>
           <div className={overviewResultsKpi}>
@@ -83,34 +90,28 @@ export function OverviewPage() {
                   : 'Runtime and connectivity appear only after a complete successful cycle.'}
               </div>
             </div>
-            <div className={`panel-badge ${cycleReady ? 'badge-info' : 'badge-muted'}`}>
-              {cycleReady ? translateEngineStatus(locale, state.engineStatus) : unavailableLabel}
+            <div className="panel-badge badge-info">
+              {translateEngineStatus(locale, state.engineStatus)}
             </div>
           </div>
           <div className="status-stack">
             <div className="status-row">
               <span>{locale === 'zh' ? '周期' : 'Cycle'}</span>
-              <strong>{cycleReady ? state.cycle : '--'}</strong>
+              <strong>{state.cycle}</strong>
             </div>
             <div className="status-row">
               <span>{locale === 'zh' ? '最近同步' : 'Last Sync'}</span>
-              <strong>
-                {cycleReady ? fmtDateTime(state.controlPlane.lastSyncAt, locale) : unavailableLabel}
-              </strong>
+              <strong>{fmtDateTime(state.controlPlane.lastSyncAt, locale)}</strong>
             </div>
             <div className="status-row">
               <span>{locale === 'zh' ? '行情' : 'Market Data'}</span>
               <strong>
-                {cycleReady ? connectionLabel(locale, marketConnected, false) : unavailableLabel}
+                {connectionLabel(locale, state.integrationStatus.marketData.connected)}
               </strong>
             </div>
             <div className="status-row">
               <span>Broker</span>
-              <strong>
-                {cycleReady
-                  ? connectionLabel(locale, brokerConnected, false, true)
-                  : unavailableLabel}
-              </strong>
+              <strong>{connectionLabel(locale, state.integrationStatus.broker.connected)}</strong>
             </div>
           </div>
         </article>
@@ -119,19 +120,19 @@ export function OverviewPage() {
             <div>
               <div className="panel-title">{locale === 'zh' ? '当前决策' : 'Current Decision'}</div>
               <div className="panel-copy">
-                {cycleReady ? state.decisionCopy || state.routeCopy : unavailableLabel}
+                {translateRuntimeText(locale, state.decisionCopy || state.routeCopy)}
               </div>
             </div>
-            <div className="panel-badge badge-muted">{state.mode}</div>
+            <div className="panel-badge badge-muted">{translateMode(locale, state.mode)}</div>
           </div>
           <div className="status-stack">
             <div className="status-row">
               <span>{locale === 'zh' ? '结论' : 'Decision'}</span>
-              <strong>{cycleReady ? state.decisionSummary || '--' : unavailableLabel}</strong>
+              <strong>{translateRuntimeText(locale, state.decisionSummary) || '--'}</strong>
             </div>
             <div className="status-row">
               <span>{locale === 'zh' ? '风险等级' : 'Risk Level'}</span>
-              <strong>{cycleReady ? state.riskLevel : '--'}</strong>
+              <strong>{translateRiskLevel(locale, state.riskLevel)}</strong>
             </div>
           </div>
         </article>

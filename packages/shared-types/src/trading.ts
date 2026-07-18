@@ -1790,6 +1790,7 @@ export type TradingSystemContextValue = {
   session: OperatorSession | null;
   hasPermission: (permission: string) => boolean;
   refreshSession: () => Promise<OperatorSession | null>;
+  refreshData: () => Promise<void>;
   actionGuardNotice: { permission: string; action: string } | null;
   clearActionGuardNotice: () => void;
   setMode: (mode: TradingState['mode']) => void;

@@ -37,6 +37,7 @@ describe('command-deck theme stylesheet', () => {
     expect(theme).toContain('--on-buy');
     expect(theme).toContain('--shadow-modal');
     expect(theme).toContain('--text-shadow-subtle');
+    expect(theme).toContain('--focus-ring');
     expect(theme).toContain('--font-display');
     expect(animations).toContain('panelEnter');
   });
@@ -67,6 +68,10 @@ describe('command-deck theme stylesheet', () => {
     expect(panels).toContain('.overview-kpi-card');
     expect(panels).toContain('.overview-blotter-grid');
     expect(panels).toContain('.hero-card-primary');
+    const twoUpRuleStart = panels.indexOf("globalStyle('.hero-grid.two-up'");
+    const twoUpRule = panels.slice(twoUpRuleStart, twoUpRuleStart + 260);
+    expect(twoUpRule).toContain("'(max-width: 1180px)'");
+    expect(twoUpRule).toContain("gridTemplateColumns: '1fr'");
   });
 
   it('keeps route harmonization selectors wired into the priority console pages', () => {

@@ -1,7 +1,12 @@
 import type { AppLocale, RiskParameters } from '@shared-types/trading.ts';
+import { AsyncState } from '../../components/common/index.ts';
 import { SectionHeader } from '../../components/layout/ConsoleChrome.tsx';
-import { useLocale } from '../../modules/console/console.i18n.tsx';
-import { fmtDateTime } from '../../modules/console/console.utils.ts';
+import { copy, useLocale } from '../../modules/console/console.i18n.tsx';
+import {
+  fmtDateTime,
+  translateMonitoringStatus,
+  translateRuntimeText,
+} from '../../modules/console/console.utils.ts';
 import { KillSwitchPanel } from '../../modules/risk/KillSwitchPanel.tsx';
 import { useRiskWorkbench } from '../../modules/risk/useRiskWorkbench.ts';
 import { useTradingSystem } from '../../store/trading-system/TradingSystemProvider.tsx';
@@ -54,6 +59,20 @@ export function RiskCommandSummary({
       : locale === 'zh'
         ? '状态待确认'
         : 'State Unconfirmed';
+  const postureLabel =
+    normalizedStatus === 'healthy'
+      ? locale === 'zh'
+        ? '正常'
+        : 'Healthy'
+      : normalizedStatus === 'warn'
+        ? approvalRequired > 0
+          ? copy[locale].states.approvalRequired
+          : locale === 'zh'
+            ? '需要关注'
+            : 'Needs Attention'
+        : normalizedStatus === 'blocked'
+          ? copy[locale].states.blocked
+          : copy[locale].states.unknown;
 
   return (
     <section className={riskCommandSummary} data-risk-command-summary="true">
@@ -82,7 +101,7 @@ export function RiskCommandSummary({
       </article>
       <article className={riskCommandKpi}>
         <span>{locale === 'zh' ? '风险结论' : 'Risk Posture'}</span>
-        <strong>{postureStatus || '--'}</strong>
+        <strong>{postureLabel}</strong>
         <p>{postureTitle}</p>
       </article>
     </section>
@@ -106,33 +125,100 @@ const parameterLabels: Array<{
   },
 ];
 
+function localizeRiskPosture(
+  locale: AppLocale,
+  status: 'healthy' | 'warn' | 'blocked' | 'unknown',
+  summary: {
+    approvalRequired: number;
+    blockedExecutions: number;
+    openRiskEvents: number;
+  },
+  killSwitchActive: boolean
+) {
+  if (status === 'healthy') {
+    return {
+      title: locale === 'zh' ? '风险状态正常' : 'Risk posture clear',
+      detail:
+        locale === 'zh'
+          ? 'Broker 已连接，当前没有需要复核的风险阻断。'
+          : 'The broker is connected and no risk blockers require review.',
+    };
+  }
+  if (status === 'warn') {
+    return {
+      title: locale === 'zh' ? '需要复核' : 'Review required',
+      detail:
+        locale === 'zh'
+          ? `${summary.approvalRequired} 项执行审批和 ${summary.openRiskEvents} 项风险事件需要处理。`
+          : `${summary.approvalRequired} execution approvals and ${summary.openRiskEvents} risk events require review.`,
+    };
+  }
+  if (status === 'blocked') {
+    return {
+      title: locale === 'zh' ? '交易已阻断' : 'Trading blocked',
+      detail: killSwitchActive
+        ? locale === 'zh'
+          ? '执行熔断已激活。'
+          : 'The execution kill switch is active.'
+        : locale === 'zh'
+          ? `${summary.blockedExecutions} 项执行计划已阻断。`
+          : `${summary.blockedExecutions} execution plans are blocked.`,
+    };
+  }
+  return {
+    title: locale === 'zh' ? 'Broker 状态不可用' : 'Broker state unavailable',
+    detail:
+      locale === 'zh'
+        ? '当前没有可信的近期 Broker 快照。'
+        : 'No recent authoritative broker snapshot is available.',
+  };
+}
+
 export default function RiskPage() {
   const { state } = useTradingSystem();
   const { locale } = useLocale();
-  const { data: workbench, loading, error } = useRiskWorkbench(state.controlPlane.lastSyncAt);
+  const {
+    data: workbench,
+    loading,
+    error,
+    retry,
+  } = useRiskWorkbench(state.controlPlane.lastSyncAt);
+  const localizedPosture = workbench
+    ? localizeRiskPosture(
+        locale,
+        workbench.posture.status,
+        workbench.summary,
+        workbench.killSwitch.active
+      )
+    : null;
 
   return (
     <>
       <SectionHeader routeKey="risk" />
       {loading ? (
-        <div className="status-copy" role="status">
-          {locale === 'zh' ? '正在读取服务端风险状态…' : 'Loading server risk state…'}
-        </div>
-      ) : null}
-      {error ? (
-        <div className="status-copy" role="alert">
-          {locale === 'zh'
-            ? '风险状态不可用，当前状态未知。'
-            : 'Risk state is unavailable and remains unknown.'}
-        </div>
-      ) : null}
-      {workbench ? (
+        <AsyncState
+          kind="loading"
+          message={locale === 'zh' ? '正在读取服务端风险状态。' : 'Loading server risk state.'}
+          locale={locale}
+        />
+      ) : error ? (
+        <AsyncState
+          kind="error"
+          message={
+            locale === 'zh'
+              ? '风险状态不可用，当前状态保持未知。'
+              : 'Risk state is unavailable and remains unknown.'
+          }
+          locale={locale}
+          onRetry={retry}
+        />
+      ) : workbench ? (
         <>
           <RiskCommandSummary
             locale={locale}
             postureStatus={workbench.posture.status}
-            postureTitle={workbench.posture.title}
-            postureDetail={workbench.posture.detail}
+            postureTitle={localizedPosture?.title ?? ''}
+            postureDetail={localizedPosture?.detail ?? ''}
             killSwitchActive={workbench.killSwitch.active}
             approvalRequired={workbench.summary.approvalRequired}
             blockedExecutions={workbench.summary.blockedExecutions}
@@ -197,25 +283,36 @@ export default function RiskPage() {
                 </div>
                 <div className="panel-badge badge-muted">{workbench.events.length}</div>
               </div>
-              <div className="status-stack">
-                {workbench.events.map((event) => (
-                  <div className="status-row" key={event.id}>
-                    <span>{event.summary}</span>
-                    <strong>
-                      {event.status} · {fmtDateTime(event.createdAt, locale)}
-                    </strong>
-                  </div>
-                ))}
-                {!workbench.events.length ? (
-                  <div className="status-copy">
-                    {locale === 'zh' ? '当前没有风险事件。' : 'No risk events are recorded.'}
-                  </div>
-                ) : null}
-              </div>
+              {workbench.events.length ? (
+                <div className="status-stack">
+                  {workbench.events.map((event) => (
+                    <div className="status-row" key={event.id}>
+                      <span>{translateRuntimeText(locale, event.summary)}</span>
+                      <strong>
+                        {translateMonitoringStatus(locale, event.status)} ·{' '}
+                        {fmtDateTime(event.createdAt, locale)}
+                      </strong>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <AsyncState
+                  kind="empty"
+                  message={locale === 'zh' ? '当前没有风险事件。' : 'No risk events are recorded.'}
+                  locale={locale}
+                  compact
+                />
+              )}
             </article>
           </section>
         </>
-      ) : null}
+      ) : (
+        <AsyncState
+          kind="unavailable"
+          message={locale === 'zh' ? '风险状态没有可用数据。' : 'No risk state is available.'}
+          locale={locale}
+        />
+      )}
     </>
   );
 }

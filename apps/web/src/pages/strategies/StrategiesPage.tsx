@@ -1,8 +1,10 @@
 import type { StrategyCatalogItem } from '@shared-types/trading.ts';
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { AsyncState } from '../../components/common/index.ts';
 import { SectionHeader, TopMeta } from '../../components/layout/ConsoleChrome.tsx';
 import { useLocale } from '../../modules/console/console.i18n.tsx';
+import { formatAsyncError, translateResearchStatus } from '../../modules/console/console.utils.ts';
 import { useSyncedQuerySelection } from '../../modules/console/useSyncedQuerySelection.ts';
 import {
   formatPermissionDisabled,
@@ -177,6 +179,44 @@ function StrategiesPage() {
     }
   }
 
+  if (loading || error) {
+    return (
+      <>
+        <SectionHeader routeKey="strategies" />
+        <AsyncState
+          kind={loading ? 'loading' : 'error'}
+          message={
+            loading
+              ? locale === 'zh'
+                ? '正在加载策略研究数据。'
+                : 'Loading strategy research data.'
+              : formatAsyncError(
+                  locale,
+                  error,
+                  '策略研究数据暂不可用。',
+                  'Strategy research data is unavailable.'
+                )
+          }
+          locale={locale}
+          onRetry={error ? retry : undefined}
+        />
+      </>
+    );
+  }
+
+  if (!strategies.length) {
+    return (
+      <>
+        <SectionHeader routeKey="strategies" />
+        <AsyncState
+          kind="empty"
+          message={locale === 'zh' ? '暂无策略。' : 'No strategies available.'}
+          locale={locale}
+        />
+      </>
+    );
+  }
+
   return (
     <>
       <SectionHeader routeKey="strategies" />
@@ -206,29 +246,16 @@ function StrategiesPage() {
           badge={String(strategies.length)}
           terminal
         >
-          {loading ? (
-            <InspectionStatus>{locale === 'zh' ? '加载中…' : 'Loading…'}</InspectionStatus>
-          ) : null}
-          {!loading && error ? (
-            <InspectionStatus>
-              {error}{' '}
-              <button type="button" className="inline-action" onClick={retry}>
-                {locale === 'zh' ? '重试' : 'Retry'}
-              </button>
-            </InspectionStatus>
-          ) : null}
-          {!loading && !error && !strategies.length ? (
-            <InspectionEmpty>
-              {locale === 'zh' ? '暂无策略。' : 'No strategies available.'}
-            </InspectionEmpty>
-          ) : null}
           {strategies.map((strategy) => (
             <InspectionSelectableRow
               key={strategy.id}
               leadTitle={strategy.name}
               leadCopy={`${strategy.family} · ${strategy.timeframe} · ${strategy.universe}`}
               metrics={[
-                { label: locale === 'zh' ? '状态' : 'Status', value: strategy.status },
+                {
+                  label: locale === 'zh' ? '状态' : 'Status',
+                  value: translateResearchStatus(locale, strategy.status),
+                },
                 { label: locale === 'zh' ? '评分' : 'Score', value: strategy.score.toFixed(0) },
                 { label: 'Sharpe', value: strategy.sharpe.toFixed(2) },
               ]}
@@ -259,7 +286,7 @@ function StrategiesPage() {
               ? '集中查看策略定位和当前研究指标。'
               : 'Review the strategy definition and current research metrics.'
           }
-          badge={selectedStrategy?.status ?? '--'}
+          badge={translateResearchStatus(locale, selectedStrategy?.status)}
         >
           {!selectedStrategy ? (
             <InspectionEmpty>
@@ -352,7 +379,7 @@ function StrategiesPage() {
                     {['draft', 'researching', 'candidate', 'paper', 'live', 'archived'].map(
                       (status) => (
                         <option key={status} value={status}>
-                          {status}
+                          {translateResearchStatus(locale, status)}
                         </option>
                       )
                     )}
