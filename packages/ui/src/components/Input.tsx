@@ -1,4 +1,4 @@
-import type { InputHTMLAttributes, ReactNode } from 'react';
+import { type InputHTMLAttributes, type ReactNode, useId } from 'react';
 import { errorText, input, inputContainer, label, validationState, wrapper } from './Input.css.js';
 
 interface InputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'size' | 'prefix' | 'suffix'> {
@@ -18,15 +18,34 @@ export function Input({
   className = '',
   ...props
 }: InputProps) {
+  const generatedId = useId();
+  const inputId = props.id ?? `input-${generatedId}`;
+  const errorId = error ? `${inputId}-error` : undefined;
+  const describedBy = [props['aria-describedby'], errorId].filter(Boolean).join(' ') || undefined;
+
   return (
     <div className={`${wrapper} ${className}`}>
-      {labelText && <span className={label}>{labelText}</span>}
+      {labelText && (
+        <label className={label} htmlFor={inputId}>
+          {labelText}
+        </label>
+      )}
       <div className={`${inputContainer} ${validationState[validation]}`}>
         {prefix}
-        <input className={input} {...props} />
+        <input
+          className={input}
+          {...props}
+          id={inputId}
+          aria-describedby={describedBy}
+          aria-invalid={error ? true : props['aria-invalid']}
+        />
         {suffix}
       </div>
-      {error && <span className={errorText}>{error}</span>}
+      {error && (
+        <span id={errorId} className={errorText}>
+          {error}
+        </span>
+      )}
     </div>
   );
 }

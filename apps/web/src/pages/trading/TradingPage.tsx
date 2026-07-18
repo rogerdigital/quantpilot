@@ -216,7 +216,11 @@ export function TradingPage() {
                     onClick={() => setSelectedSymbol(stock.symbol)}
                     role="button"
                     tabIndex={0}
-                    onKeyDown={(e) => e.key === 'Enter' && setSelectedSymbol(stock.symbol)}
+                    onKeyDown={(event) => {
+                      if (event.key !== 'Enter' && event.key !== ' ') return;
+                      event.preventDefault();
+                      setSelectedSymbol(stock.symbol);
+                    }}
                   >
                     <div>
                       <div className="wl-symbol">{stock.symbol}</div>
@@ -445,7 +449,7 @@ export function TradingPage() {
 
             {orderType === 'limit' || orderType === 'stop' ? (
               <div className={tradeInputGroup}>
-                <div className={tradeInputLabel}>
+                <label className={tradeInputLabel} htmlFor="trading-order-price">
                   {orderType === 'stop'
                     ? locale === 'zh'
                       ? '止损价'
@@ -453,10 +457,12 @@ export function TradingPage() {
                     : locale === 'zh'
                       ? '限价'
                       : 'Limit Price'}
-                </div>
+                </label>
                 <input
+                  id="trading-order-price"
                   type="number"
                   className={tradeInput}
+                  aria-describedby={submitFeedback ? 'trading-order-feedback' : undefined}
                   placeholder={selectedStock ? selectedStock.price.toFixed(2) : '0.00'}
                   value={limitPrice}
                   onChange={(e) => setLimitPrice(e.target.value)}
@@ -465,10 +471,14 @@ export function TradingPage() {
             ) : null}
 
             <div className={tradeInputGroup}>
-              <div className={tradeInputLabel}>{locale === 'zh' ? '数量 (股)' : 'Quantity'}</div>
+              <label className={tradeInputLabel} htmlFor="trading-order-quantity">
+                {locale === 'zh' ? '数量 (股)' : 'Quantity'}
+              </label>
               <input
+                id="trading-order-quantity"
                 type="number"
                 className={tradeInput}
+                aria-describedby={submitFeedback ? 'trading-order-feedback' : undefined}
                 placeholder="100"
                 value={qty}
                 onChange={(e) => setQty(e.target.value)}
@@ -499,6 +509,9 @@ export function TradingPage() {
 
           {submitFeedback && (
             <div
+              id="trading-order-feedback"
+              role="status"
+              aria-live="polite"
               style={{
                 padding: '8px 10px',
                 borderRadius: 'var(--radius)',

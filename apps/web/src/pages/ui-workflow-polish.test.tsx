@@ -285,6 +285,21 @@ describe('UI workflow polish', () => {
     expect(screen.getByPlaceholderText('390.00')).toBeInTheDocument();
   });
 
+  it('labels order inputs and supports Space on watchlist rows', () => {
+    render(<TradingPage />);
+
+    expect(screen.getByRole('spinbutton', { name: '限价' })).toBeInTheDocument();
+    expect(screen.getByRole('spinbutton', { name: '数量 (股)' })).toBeInTheDocument();
+
+    const microsoftRow = screen.getByRole('button', {
+      name: /MSFT Microsoft 390\.00 -2\.50%/,
+    });
+    fireEvent.keyDown(microsoftRow, { key: ' ' });
+
+    expect(screen.getByRole('combobox', { name: '选择标的' })).toHaveValue('MSFT');
+    expect(screen.getByPlaceholderText('390.00')).toBeInTheDocument();
+  });
+
   it('never reports trading allowed while the kill switch is active', () => {
     const html = renderToStaticMarkup(
       <RiskCommandSummary

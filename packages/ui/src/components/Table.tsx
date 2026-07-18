@@ -104,6 +104,18 @@ export function Table<T>({
             key={rowKey(item)}
             className={`${row} ${rowKey(item) === selectedKey ? rowSelected : ''}`}
             onClick={() => onRowClick?.(item)}
+            role={onRowClick ? 'button' : undefined}
+            tabIndex={onRowClick ? 0 : undefined}
+            onKeyDown={(event) => {
+              if (
+                !onRowClick ||
+                event.target !== event.currentTarget ||
+                (event.key !== 'Enter' && event.key !== ' ')
+              )
+                return;
+              event.preventDefault();
+              onRowClick(item);
+            }}
           >
             {columns.map((col) => (
               <td key={col.key} className={cell}>

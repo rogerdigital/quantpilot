@@ -406,6 +406,7 @@ export function LocaleProvider({ children }: PropsWithChildren) {
 
   useEffect(() => {
     window.localStorage.setItem('quantpilot-locale', locale);
+    document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en';
   }, [locale]);
 
   return <LocaleContext.Provider value={{ locale, setLocale }}>{children}</LocaleContext.Provider>;
