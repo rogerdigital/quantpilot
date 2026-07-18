@@ -13,6 +13,8 @@ type SystemModePanelProps = {
   canWriteStrategy: boolean;
   canReviewRisk: boolean;
   canApproveExecution: boolean;
+  liveTradingEnabled: boolean;
+  liveTradingDisabledReason: string;
   actionGuardNotice: { permission: string; action: string } | null | undefined;
   setMode: (mode: 'autopilot' | 'hybrid' | 'manual') => void;
   updateToggle: (
@@ -34,6 +36,8 @@ export function SystemModePanel({
   canWriteStrategy,
   canReviewRisk,
   canApproveExecution,
+  liveTradingEnabled,
+  liveTradingDisabledReason,
   actionGuardNotice,
   setMode,
   updateToggle,
@@ -122,13 +126,22 @@ export function SystemModePanel({
         <label className="switch-row">
           <span>{copy[locale].labels.allowLive}</span>
           <input
-            title={!canApproveExecution ? executionDisabledReason : undefined}
+            title={
+              !liveTradingEnabled
+                ? liveTradingDisabledReason
+                : !canApproveExecution
+                  ? executionDisabledReason
+                  : undefined
+            }
             type="checkbox"
-            disabled={!canApproveExecution}
-            checked={toggles.liveTrade}
+            disabled={!canApproveExecution || !liveTradingEnabled}
+            checked={liveTradingEnabled && toggles.liveTrade}
             onChange={(event) => updateToggle('liveTrade', event.target.checked)}
           />
         </label>
+        {!liveTradingEnabled ? (
+          <div className="status-copy">{liveTradingDisabledReason}</div>
+        ) : null}
         <label className="switch-row">
           <span>{copy[locale].labels.riskGuard}</span>
           <input

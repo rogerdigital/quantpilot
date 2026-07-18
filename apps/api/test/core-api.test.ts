@@ -48,6 +48,70 @@ test('core health endpoint is available', async () => {
 
   assert.equal(response.statusCode, 200);
   assert.equal(response.json.ok, true);
+  assert.equal(response.json.liveTradingEnabled, false);
+  assert.equal(typeof response.json.liveTradingDisabledReason, 'string');
+  assert.ok(response.json.liveTradingDisabledReason.length > 0);
+});
+
+test('health reports the concrete live-trading prerequisite that is not satisfied', async () => {
+  const base = {
+    brokerAdapter: 'alpaca',
+    alpacaUsePaper: false,
+    alpacaKeyId: 'test-key',
+    alpacaSecretKey: 'test-secret',
+    liveTradingAck: 'I_UNDERSTAND_LIVE_TRADING_RISK',
+  };
+  const cases = [
+    {
+      overrides: { ...base, tradingMode: 'simulated' },
+      reason: 'Server trading mode is simulated; live mode is required.',
+    },
+    {
+      overrides: { ...base, tradingMode: 'live', alpacaUsePaper: true },
+      reason: 'The Alpaca paper endpoint cannot execute live-account orders.',
+    },
+    {
+      overrides: { ...base, tradingMode: 'live', alpacaKeyId: '' },
+      reason: 'Alpaca live credentials are not configured on the server.',
+    },
+    {
+      overrides: { ...base, tradingMode: 'live', liveTradingAck: '' },
+      reason: 'Live trading risk acknowledgement is not enabled on the server.',
+    },
+    {
+      overrides: {
+        tradingMode: 'live',
+        brokerAdapter: 'custom-http',
+        brokerUpstreamUrl: '',
+        liveTradingAck: 'I_UNDERSTAND_LIVE_TRADING_RISK',
+      },
+      reason: 'The custom broker upstream URL is not configured on the server.',
+    },
+  ];
+
+  for (const { overrides, reason } of cases) {
+    const response = await invokeGatewayRoute(createGatewayHandler(overrides), {
+      path: '/api/v1/health',
+    });
+    assert.equal(response.json.liveTradingEnabled, false);
+    assert.equal(response.json.liveTradingDisabledReason, reason);
+  }
+
+  for (const overrides of [
+    { ...base, tradingMode: 'live' },
+    {
+      tradingMode: 'live',
+      brokerAdapter: 'custom-http',
+      brokerUpstreamUrl: 'https://broker.example.test',
+      liveTradingAck: 'I_UNDERSTAND_LIVE_TRADING_RISK',
+    },
+  ]) {
+    const response = await invokeGatewayRoute(createGatewayHandler(overrides), {
+      path: '/api/v1/health',
+    });
+    assert.equal(response.json.liveTradingEnabled, true);
+    assert.equal(response.json.liveTradingDisabledReason, '');
+  }
 });
 
 test('core session endpoint is available', async () => {

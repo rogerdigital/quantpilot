@@ -283,190 +283,6 @@ export type OperatorSession = {
   issuedAt: string;
 };
 
-export type UserRoleTemplate = {
-  id: string;
-  label: string;
-  summary: string;
-  defaultPermissions: string[];
-  system?: boolean;
-};
-
-export type UserBrokerBinding = {
-  id: string;
-  provider: string;
-  label: string;
-  environment: string;
-  accountId: string;
-  status: string;
-  permissions: string[];
-  lastSyncAt: string;
-  isDefault: boolean;
-  health: {
-    status: string;
-    connected: boolean;
-    requiresAttention: boolean;
-    mismatch: boolean;
-    lastCheckedAt: string;
-    lastError: string;
-  };
-  metadata: Record<string, unknown>;
-};
-
-export type UserAccountProfileSnapshot = {
-  ok: boolean;
-  profile: {
-    id: string;
-    name: string;
-    email: string;
-    role: string;
-    organization: string;
-    timezone: string;
-    locale: string;
-  };
-  tenant: TenantRecord | null;
-  currentWorkspace: WorkspaceRecord | null;
-  workspaces: WorkspaceRecord[];
-  access: {
-    role: string;
-    status: string;
-    permissions: string[];
-    grants?: string[];
-    revokes?: string[];
-    defaultPermissions?: string[];
-    effectivePermissions?: string[];
-    roleTemplateId?: string;
-  };
-  preferences: {
-    locale: string;
-    timezone: string;
-    theme: string;
-    defaultMode: string;
-    riskReviewRequired: boolean;
-    notificationChannels: string[];
-  };
-  roleTemplates: UserRoleTemplate[];
-  accessSummary: {
-    role: string;
-    roleLabel?: string;
-    status: string;
-    defaultPermissions: string[];
-    effectivePermissions: string[];
-    workspaceRole?: string;
-    workspaceLabel?: string;
-    workspaceDefaultPermissions?: string[];
-    workspaceEffectivePermissions?: string[];
-    scopedPermissions?: string[];
-    grants?: string[];
-    revokes?: string[];
-    workspaceGrants?: string[];
-    workspaceRevokes?: string[];
-    addedPermissions: string[];
-    removedPermissions: string[];
-    sessionPermissions: string[];
-    sessionAddedPermissions: string[];
-    sessionRemovedPermissions: string[];
-    isSessionAligned: boolean;
-  };
-};
-
-export type UserAccountSnapshot = UserAccountProfileSnapshot & {
-  subscription: {
-    plan: string;
-    status: string;
-  };
-  brokerBindings: UserBrokerBinding[];
-  brokerSummary: {
-    total: number;
-    connected: number;
-    requiresAttention: number;
-    liveBindings: number;
-    paperBindings: number;
-    defaultBindingId: string;
-    defaultProvider: string;
-    defaultStatus: string;
-    defaultHealthStatus: string;
-    lastSyncAt: string;
-  };
-  session: OperatorSession;
-  updatedAt: string;
-};
-
-export type UserPreferencesUpdateSnapshot = {
-  ok: boolean;
-  preferences: UserAccountProfileSnapshot['preferences'];
-  session?: OperatorSession;
-};
-
-export type UserAccessUpdateSnapshot = {
-  ok: boolean;
-  access: UserAccountProfileSnapshot['access'];
-  accessSummary?: UserAccountProfileSnapshot['accessSummary'];
-  session?: OperatorSession;
-};
-
-export type UserRoleTemplateSnapshot = {
-  ok: boolean;
-  roleTemplates: UserRoleTemplate[];
-};
-
-export type UserWorkspaceSnapshot = {
-  ok: boolean;
-  tenant: TenantRecord | null;
-  currentWorkspace: WorkspaceRecord | null;
-  workspaces: WorkspaceRecord[];
-};
-
-export type UserWorkspaceUpdateSnapshot = {
-  ok: boolean;
-  tenant: TenantRecord | null;
-  currentWorkspace: WorkspaceRecord | null;
-  workspaces: WorkspaceRecord[];
-  session?: OperatorSession;
-  error?: string;
-};
-
-export type UserProfileUpdateSnapshot = {
-  ok: boolean;
-  profile: UserAccountProfileSnapshot['profile'];
-  session?: OperatorSession;
-};
-
-export type UserBrokerBindingsSnapshot = {
-  ok: boolean;
-  bindings: UserBrokerBinding[];
-  summary?: UserAccountSnapshot['brokerSummary'];
-  accessSummary?: UserAccountProfileSnapshot['accessSummary'];
-};
-
-export type UserBrokerBindingSaveSnapshot = {
-  ok: boolean;
-  binding: UserBrokerBinding;
-  bindings?: UserBrokerBinding[];
-  summary?: UserAccountSnapshot['brokerSummary'];
-  error?: string;
-};
-
-export type UserBrokerBindingRuntimeSnapshot = {
-  ok: boolean;
-  binding: UserBrokerBinding;
-  runtime: {
-    adapter: string;
-    connected: boolean;
-    customBrokerConfigured: boolean;
-    alpacaConfigured: boolean;
-    status: string;
-    lastCheckedAt: string;
-    mismatch: boolean;
-  };
-};
-
-export type UserBrokerBindingDeleteSnapshot = {
-  ok: boolean;
-  binding?: UserBrokerBinding;
-  bindings?: UserBrokerBinding[];
-  error?: string;
-};
-
 export type ExecutionRuntimeEvent = {
   id: string;
   cycleId: string;
@@ -1061,6 +877,15 @@ export type MarketProviderStatusSnapshot = {
   fallback: boolean;
   message: string;
   symbolCount: number;
+};
+
+export type RuntimeHealthSnapshot = {
+  ok: boolean;
+  tradingMode: string;
+  brokerAdapter: string;
+  brokerConfigured: boolean;
+  liveTradingEnabled: boolean;
+  liveTradingDisabledReason: string;
 };
 
 export type WorkerHeartbeatRecord = {
