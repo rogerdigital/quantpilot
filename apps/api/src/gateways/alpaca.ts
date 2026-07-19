@@ -14,22 +14,24 @@ import {
 } from '../middleware/cache.js';
 import { rateLimitHttp } from '../middleware/rate-limit-http.js';
 import { requestIdHttp } from '../middleware/request-id-http.js';
+import { getSession } from '../modules/auth/service.js';
+import { evaluateExecutionPolicy } from '../modules/risk/execution-policy.js';
+import { getKillSwitch } from '../modules/risk/risk-state.js';
 import {
+  applyCors,
   executeBrokerCycle,
   getBrokerHealthSnapshot,
   getMarketSnapshot,
   handleBrokerState,
-  handleCancelOrder,
   handleHistoricalBars,
   handleSnapshots,
-  handleSubmitOrders,
   handleUnifiedBrokerCancel,
   handleUnifiedBrokerState,
-  handleUnifiedBrokerSubmit,
   readJsonBody,
   writeJson,
 } from './alpaca-client.js';
 import { createGatewayConfig } from './alpaca-config.js';
+import { submitBrokerOrders } from './broker-orders.js';
 
 export {
   executeBrokerCycle,
@@ -55,15 +57,20 @@ export function createGatewayHandler(options: Record<string, unknown> = {}) {
     getMarketSnapshot:
       (options.getMarketSnapshot as (payload: unknown) => unknown) ||
       ((payload) => getMarketSnapshot(config, payload as Parameters<typeof getMarketSnapshot>[1])),
+    submitBrokerOrders:
+      (options.submitBrokerOrders as GatewayRouteContext['gatewayDependencies']['submitBrokerOrders']) ||
+      ((orders) => submitBrokerOrders(config, orders)),
   };
   return async function gatewayHandler(
     req: import('node:http').IncomingMessage,
     res: import('node:http').ServerResponse
   ) {
+    applyCors(req, res);
     const reqId = requestIdHttp(req, res);
     try {
       if (req.method === 'OPTIONS') {
-        writeJson(res, 204, {});
+        res.writeHead(204);
+        res.end();
         return;
       }
       if (!rateLimitHttp(req, res)) {
@@ -98,6 +105,28 @@ export function createGatewayHandler(options: Record<string, unknown> = {}) {
         gatewayDependencies,
         userAccount: authResult.user,
       };
+
+      const brokerCancelMatch =
+        req.method === 'DELETE' ? /^\/api\/broker\/orders\/([^/]+)$/.exec(reqUrl.pathname) : null;
+      const brokerCancelOrderId = brokerCancelMatch?.[1];
+      const isUnifiedBrokerMutation =
+        (req.method === 'POST' && reqUrl.pathname === '/api/broker/orders') ||
+        Boolean(brokerCancelOrderId);
+      if (isUnifiedBrokerMutation) {
+        const decision = evaluateExecutionPolicy({
+          config,
+          permissions: authResult.user?.permissions ?? getSession().user.permissions,
+          killSwitchActive: getKillSwitch().active,
+        });
+        if (!decision.allowed) {
+          writeJson(res, decision.status, {
+            code: decision.code,
+            message: decision.message,
+          });
+          return;
+        }
+      }
+
       if (!isVersioned && reqUrl.pathname.startsWith('/api/')) {
         res.setHeader('Deprecation', 'true');
         res.setHeader('Sunset', 'Sat, 01 Nov 2025 00:00:00 GMT');
@@ -162,16 +191,18 @@ export function createGatewayHandler(options: Record<string, unknown> = {}) {
         return;
       }
       if (req.method === 'POST' && reqUrl.pathname === '/api/broker/orders') {
-        await handleUnifiedBrokerSubmit(config, req, res);
+        writeJson(res, 409, {
+          code: 'EXECUTION_PLAN_REQUIRED',
+          message: 'Broker orders must be submitted from an approved server execution plan.',
+        });
         return;
       }
       if (req.method === 'GET' && reqUrl.pathname === '/api/broker/state') {
         await handleUnifiedBrokerState(config, res);
         return;
       }
-      if (req.method === 'DELETE' && reqUrl.pathname.startsWith('/api/broker/orders/')) {
-        const orderId = reqUrl.pathname.split('/').at(-1);
-        await handleUnifiedBrokerCancel(config, orderId!, res);
+      if (brokerCancelOrderId) {
+        await handleUnifiedBrokerCancel(config, brokerCancelOrderId, res);
         return;
       }
       if (req.method === 'GET' && reqUrl.pathname === '/api/alpaca/market/snapshots') {
@@ -182,17 +213,8 @@ export function createGatewayHandler(options: Record<string, unknown> = {}) {
         await handleHistoricalBars(config, reqUrl, res);
         return;
       }
-      if (req.method === 'POST' && reqUrl.pathname === '/api/alpaca/broker/orders') {
-        await handleSubmitOrders(config, req, res);
-        return;
-      }
       if (req.method === 'GET' && reqUrl.pathname === '/api/alpaca/broker/state') {
         await handleBrokerState(config, res);
-        return;
-      }
-      if (req.method === 'DELETE' && reqUrl.pathname.startsWith('/api/alpaca/broker/orders/')) {
-        const orderId = reqUrl.pathname.split('/').at(-1);
-        await handleCancelOrder(config, orderId!, res);
         return;
       }
       writeJson(res, 404, { message: 'not found' });

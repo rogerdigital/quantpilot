@@ -24,6 +24,10 @@ const base = style({
   cursor: 'pointer',
   transition: `all ${duration.normal} ${easing.out}`,
   selectors: {
+    '&:focus-visible': {
+      outline: 'none',
+      boxShadow: 'var(--focus-ring, 0 0 0 2px rgba(79, 70, 229, 0.16))',
+    },
     '&:disabled': {
       opacity: 0.4,
       cursor: 'not-allowed',

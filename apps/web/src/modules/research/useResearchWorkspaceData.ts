@@ -1,72 +1,59 @@
-import type { ExecutionLedgerEntry, WorkflowRunRecord } from '@shared-types/trading.ts';
+import type { ResearchCoreSnapshot } from '@shared-types/trading.ts';
 import { useEffect, useState } from 'react';
-import { fetchExecutionLedger, fetchTaskWorkflows } from '../../app/api/controlPlane.ts';
-import { useAuditFeed } from '../console/useAuditFeed.ts';
-import { useResearchHub } from './useResearchHub.ts';
+import {
+  fetchBacktestResults,
+  fetchBacktestRuns,
+  fetchStrategyCatalog,
+} from './research.service.ts';
 
 type ResearchWorkspaceDataState = {
-  executionEntries: ExecutionLedgerEntry[];
-  workflowRuns: WorkflowRunRecord[];
+  data: ResearchCoreSnapshot | null;
   loading: boolean;
+  error: string;
 };
 
-export function useResearchWorkspaceData(options?: {
-  refreshKey?: string | number;
-  includeWorkflows?: boolean;
-}) {
+export function useResearchWorkspaceData(options?: { refreshKey?: string | number }) {
   const refreshKey = options?.refreshKey;
-  const includeWorkflows = options?.includeWorkflows ?? false;
-  const researchHub = useResearchHub(refreshKey);
-  const auditFeed = useAuditFeed(refreshKey);
+  const [retryKey, setRetryKey] = useState(0);
   const [state, setState] = useState<ResearchWorkspaceDataState>({
-    executionEntries: [],
-    workflowRuns: [],
+    data: null,
     loading: true,
+    error: '',
   });
 
   useEffect(() => {
     let active = true;
-    setState((current) => ({
-      ...current,
-      loading: true,
-    }));
+    setState({ data: null, loading: true, error: '' });
 
-    const requests = includeWorkflows
-      ? Promise.all([fetchExecutionLedger(), fetchTaskWorkflows()])
-      : Promise.all([
-          fetchExecutionLedger(),
-          Promise.resolve({ workflows: [] as WorkflowRunRecord[] }),
-        ]);
-
-    requests
-      .then(([ledgerPayload, workflowPayload]) => {
+    Promise.all([fetchStrategyCatalog(), fetchBacktestRuns(), fetchBacktestResults()])
+      .then(([catalog, runs, results]) => {
         if (!active) return;
         setState({
-          executionEntries: Array.isArray(ledgerPayload?.entries) ? ledgerPayload.entries : [],
-          workflowRuns: Array.isArray(workflowPayload?.workflows) ? workflowPayload.workflows : [],
+          data: {
+            strategies: catalog.strategies,
+            runs: runs.runs,
+            results: results.results,
+          },
           loading: false,
+          error: '',
         });
       })
-      .catch(() => {
+      .catch((requestError) => {
         if (!active) return;
         setState({
-          executionEntries: [],
-          workflowRuns: [],
+          data: null,
           loading: false,
+          error: requestError instanceof Error ? requestError.message : 'unknown error',
         });
       });
 
     return () => {
       active = false;
     };
-  }, [includeWorkflows, refreshKey]);
+  }, [refreshKey, retryKey]);
 
   return {
-    ...researchHub,
-    auditItems: auditFeed.items,
-    auditLoading: auditFeed.loading,
-    executionEntries: state.executionEntries,
-    workflowRuns: state.workflowRuns,
-    workspaceLoading: state.loading,
+    ...state,
+    retry: () => setRetryKey((current) => current + 1),
   };
 }

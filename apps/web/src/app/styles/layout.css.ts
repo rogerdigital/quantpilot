@@ -1,36 +1,8 @@
 import { globalStyle } from '@vanilla-extract/css';
 
 /* ============================================================
-   APP SHELL — global class for responsive overrides
-   ============================================================ */
-
-globalStyle('.app-shell', {
-  position: 'relative',
-  isolation: 'isolate',
-  zIndex: 1,
-  display: 'grid',
-  gridTemplateColumns: '260px 1fr',
-  minHeight: '100vh',
-  gap: 0,
-  padding: 0,
-} as any);
-
-/* ============================================================
    SIDEBAR — clean white panel
    ============================================================ */
-
-globalStyle('.sidebar', {
-  position: 'sticky',
-  top: 0,
-  height: '100vh',
-  padding: '0 12px 16px',
-  borderRight: '1px solid var(--line)',
-  background: 'var(--panel)',
-  display: 'flex',
-  flexDirection: 'column',
-  overflowY: 'auto',
-  zIndex: 50,
-} as any);
 
 globalStyle('.brand', {
   display: 'flex',
@@ -152,21 +124,6 @@ globalStyle('.nav-tooltip', {
 
 globalStyle('.nav-link-icon-only:hover .nav-tooltip', {
   opacity: 1,
-} as any);
-
-/* ============================================================
-   MAIN PANEL
-   ============================================================ */
-
-globalStyle('.main-panel', {
-  position: 'relative',
-  isolation: 'isolate',
-  height: '100vh',
-  overflowY: 'auto',
-  padding: '0 24px 40px',
-  maxWidth: 'var(--content-max-width)',
-  marginLeft: 'auto',
-  marginRight: 'auto',
 } as any);
 
 /* ============================================================
@@ -647,30 +604,6 @@ globalStyle('.switch-row input', {
    RESPONSIVE
    ============================================================ */
 
-globalStyle(`.app-shell`, {
-  '@media': {
-    '(max-width: 1180px)': {
-      gridTemplateColumns: '1fr',
-    },
-  },
-} as any);
-
-globalStyle(`.sidebar`, {
-  '@media': {
-    '(max-width: 1180px)': {
-      borderRight: 0,
-      borderBottom: '1px solid var(--line)',
-      position: 'relative',
-      width: 'auto',
-      height: 'auto',
-      top: 0,
-    },
-    '(max-width: 720px)': {
-      padding: '16px',
-    },
-  },
-} as any);
-
 globalStyle(`.global-toolbar, .topbar`, {
   '@media': {
     '(max-width: 1180px)': {
@@ -707,19 +640,6 @@ globalStyle(`.topbar-meta`, {
     },
     '(max-width: 720px)': {
       gridTemplateColumns: '1fr',
-    },
-  },
-} as any);
-
-globalStyle(`.main-panel`, {
-  '@media': {
-    '(max-width: 1180px)': {
-      height: 'auto',
-      overflowY: 'visible',
-    },
-    '(max-width: 720px)': {
-      padding: '0 16px 16px',
-      overflowX: 'hidden',
     },
   },
 } as any);

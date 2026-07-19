@@ -127,13 +127,15 @@ function score(label: string, hint: string, query: string): number {
 type Props = {
   locale: AppLocale;
   onClose: () => void;
+  opener?: HTMLElement | null;
 };
 
-export function CommandPalette({ locale, onClose }: Props) {
+export function CommandPalette({ locale, onClose, opener }: Props) {
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
   const [activeIdx, setActiveIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
 
   const navCopy = i18n[locale].nav as Record<string, string>;
   const hints = locale === 'zh' ? HINTS_ZH : HINTS_EN;
@@ -172,7 +174,8 @@ export function CommandPalette({ locale, onClose }: Props) {
   // Focus input on mount
   useEffect(() => {
     inputRef.current?.focus();
-  }, []);
+    return () => opener?.focus();
+  }, [opener]);
 
   const commit = useCallback(
     (item: CommandItem) => {
@@ -185,7 +188,23 @@ export function CommandPalette({ locale, onClose }: Props) {
   );
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'ArrowDown') {
+    if (e.key === 'Tab') {
+      const focusable = Array.from(
+        panelRef.current?.querySelectorAll<HTMLElement>(
+          'input:not([disabled]), button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])'
+        ) ?? []
+      );
+      const first = focusable[0];
+      const last = focusable.at(-1);
+      if (!first || !last) return;
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    } else if (e.key === 'ArrowDown') {
       e.preventDefault();
       setActiveIdx((i) => Math.min(i + 1, filtered.length - 1));
     } else if (e.key === 'ArrowUp') {
@@ -195,6 +214,7 @@ export function CommandPalette({ locale, onClose }: Props) {
       const item = filtered[activeIdx];
       if (item) commit(item);
     } else if (e.key === 'Escape') {
+      e.stopPropagation();
       onClose();
     }
   };
@@ -208,7 +228,14 @@ export function CommandPalette({ locale, onClose }: Props) {
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
       onKeyDown={(e) => e.key === 'Escape' && onClose()}
     >
-      <div className={panel} role="dialog" aria-label="Command palette" onKeyDown={handleKeyDown}>
+      <div
+        ref={panelRef}
+        className={panel}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Command palette"
+        onKeyDown={handleKeyDown}
+      >
         {/* Search input */}
         <div className={inputWrap}>
           <SearchIcon className={inputIcon} />
@@ -216,6 +243,7 @@ export function CommandPalette({ locale, onClose }: Props) {
             ref={inputRef}
             className={input}
             type="text"
+            aria-label={locale === 'zh' ? '搜索命令' : 'Search commands'}
             placeholder={placeholder}
             value={query}
             onChange={(e) => setQuery(e.target.value)}

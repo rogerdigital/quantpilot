@@ -30,6 +30,7 @@ export const inputContainer = style({
   selectors: {
     '&:focus-within': {
       borderColor: colors.accent,
+      boxShadow: 'var(--focus-ring, 0 0 0 2px rgba(79, 70, 229, 0.16))',
     },
   },
 });

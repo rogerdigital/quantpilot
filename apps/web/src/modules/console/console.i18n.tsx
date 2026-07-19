@@ -186,6 +186,18 @@ export const copy = {
       deskNotes: '桌面备注',
     },
     settingsIntro: '集中管理语言切换、运行模式、策略阈值、接入状态和执行开关。',
+    states: {
+      simulated: '模拟',
+      paper: '模拟盘',
+      live: '实盘',
+      unknown: '未知',
+      unavailable: '不可用',
+      stale: '已过期',
+      connected: '已连接',
+      disconnected: '未连接',
+      blocked: '已阻断',
+      approvalRequired: '需要审批',
+    },
   },
   en: {
     product: 'quantpilot',
@@ -393,6 +405,18 @@ export const copy = {
     },
     settingsIntro:
       'Manage language, operating mode, thresholds, integration status, and execution switches in one place.',
+    states: {
+      simulated: 'Simulated',
+      paper: 'Paper',
+      live: 'Live',
+      unknown: 'Unknown',
+      unavailable: 'Unavailable',
+      stale: 'Stale',
+      connected: 'Connected',
+      disconnected: 'Disconnected',
+      blocked: 'Blocked',
+      approvalRequired: 'Approval Required',
+    },
   },
 } as const;
 
@@ -406,6 +430,7 @@ export function LocaleProvider({ children }: PropsWithChildren) {
 
   useEffect(() => {
     window.localStorage.setItem('quantpilot-locale', locale);
+    document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en';
   }, [locale]);
 
   return <LocaleContext.Provider value={{ locale, setLocale }}>{children}</LocaleContext.Provider>;

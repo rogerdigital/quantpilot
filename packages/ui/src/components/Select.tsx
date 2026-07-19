@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { dropdown, option, optionSelected, placeholder, trigger } from './Select.css.js';
+import { type SelectHTMLAttributes, useId } from 'react';
+import { trigger } from './Select.css.js';
 
 export interface SelectOption {
   value: string;
@@ -7,89 +7,49 @@ export interface SelectOption {
   disabled?: boolean;
 }
 
-interface SelectProps {
+interface SelectProps
+  extends Omit<SelectHTMLAttributes<HTMLSelectElement>, 'children' | 'onChange' | 'value'> {
   options: SelectOption[];
   value?: string;
   onChange?: (value: string) => void;
   placeholder?: string;
-  className?: string;
-}
-
-function SelectChevron({ open }: { open: boolean }) {
-  return (
-    <svg
-      width="16"
-      height="16"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      style={{ opacity: 0.6, transform: open ? 'rotate(180deg)' : undefined }}
-    >
-      <polyline points="6 9 12 15 18 9" />
-    </svg>
-  );
+  label?: string;
 }
 
 export function Select({
   options,
   value,
   onChange,
-  placeholder: ph = 'Select...',
+  placeholder = 'Select...',
+  label,
   className = '',
+  id,
+  ...props
 }: SelectProps) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-
-  const selected = options.find((o) => o.value === value);
-
-  const handleSelect = useCallback(
-    (val: string) => {
-      onChange?.(val);
-      setOpen(false);
-    },
-    [onChange],
-  );
-
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
+  const generatedId = useId();
+  const selectId = id ?? `select-${generatedId}`;
 
   return (
-    <div ref={ref} style={{ position: 'relative' }} className={className}>
-      <button
-        type="button"
+    <div className={className}>
+      {label ? <label htmlFor={selectId}>{label}</label> : null}
+      <select
+        {...props}
+        id={selectId}
         className={trigger}
-        onClick={() => setOpen(!open)}
-        aria-expanded={open}
+        value={value ?? ''}
+        onChange={(event) => onChange?.(event.target.value)}
       >
-        <span className={selected ? '' : placeholder}>{selected?.label ?? ph}</span>
-        <SelectChevron open={open} />
-      </button>
-      {open && (
-        <div className={dropdown}>
-          {options.map((o) => (
-            <button
-              key={o.value}
-              type="button"
-              className={`${option} ${o.value === value ? optionSelected : ''}`}
-              disabled={o.disabled}
-              onClick={() => handleSelect(o.value)}
-            >
-              {o.label}
-            </button>
-          ))}
-        </div>
-      )}
+        {placeholder ? (
+          <option value="" disabled>
+            {placeholder}
+          </option>
+        ) : null}
+        {options.map((option) => (
+          <option key={option.value} value={option.value} disabled={option.disabled}>
+            {option.label}
+          </option>
+        ))}
+      </select>
     </div>
   );
 }

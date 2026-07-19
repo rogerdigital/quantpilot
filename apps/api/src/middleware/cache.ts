@@ -119,7 +119,6 @@ export const apiCache = new LRUCache({ maxSize: 500, defaultTtl: 30_000 });
 const CACHE_TTL_MAP: Record<string, number> = {
   '/api/market/ohlcv': 60_000, // 60s
   '/api/strategy/catalog': 30_000, // 30s
-  '/api/risk/parameters': 30_000, // 30s
   '/api/backtest/summary': 10_000, // 10s
   '/api/monitoring/status': 5_000, // 5s
 };

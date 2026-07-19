@@ -1,5 +1,8 @@
-export type ProviderKind = 'simulated' | 'custom-http' | 'alpaca';
-export type TradingRuntimeMode = 'simulated' | 'paper' | 'live';
+export const PROVIDER_KINDS = ['simulated', 'custom-http', 'alpaca'] as const;
+export type ProviderKind = (typeof PROVIDER_KINDS)[number];
+
+export const TRADING_RUNTIME_MODES = ['simulated', 'paper', 'live'] as const;
+export type TradingRuntimeMode = (typeof TRADING_RUNTIME_MODES)[number];
 
 export type RuntimeConfig = {
   refreshMs: number;
@@ -7,7 +10,6 @@ export type RuntimeConfig = {
   marketDataProvider: ProviderKind;
   marketDataHttpUrl: string;
   brokerProvider: ProviderKind;
-  brokerHttpUrl: string;
   alpacaProxyBase: string;
 };
 
@@ -43,12 +45,16 @@ export type TerminalOrderRequest = {
   orderType: 'limit' | 'market' | 'stop';
   qty: number;
   price?: number;
-  source: 'trading-terminal';
+  source: 'trading-terminal' | 'live-intent';
+  mode?: 'paper' | 'live';
+  requestId?: string;
 };
 
 export type TerminalOrderResponse = {
   ok: boolean;
   handoffId?: string;
+  planId?: string;
+  approvalState?: string;
   riskDecision?: string;
   message?: string;
 };
@@ -84,6 +90,8 @@ export type BrokerOrder = {
   filledQty?: number;
   filledAvgPrice?: number;
   price?: number;
+  orderType?: 'market' | 'limit' | 'stop';
+  requestId?: string;
   status?: string;
   submittedAt?: string;
   updatedAt?: string;
@@ -282,190 +290,6 @@ export type OperatorSession = {
     healthStatus?: string;
   } | null;
   issuedAt: string;
-};
-
-export type UserRoleTemplate = {
-  id: string;
-  label: string;
-  summary: string;
-  defaultPermissions: string[];
-  system?: boolean;
-};
-
-export type UserBrokerBinding = {
-  id: string;
-  provider: string;
-  label: string;
-  environment: string;
-  accountId: string;
-  status: string;
-  permissions: string[];
-  lastSyncAt: string;
-  isDefault: boolean;
-  health: {
-    status: string;
-    connected: boolean;
-    requiresAttention: boolean;
-    mismatch: boolean;
-    lastCheckedAt: string;
-    lastError: string;
-  };
-  metadata: Record<string, unknown>;
-};
-
-export type UserAccountProfileSnapshot = {
-  ok: boolean;
-  profile: {
-    id: string;
-    name: string;
-    email: string;
-    role: string;
-    organization: string;
-    timezone: string;
-    locale: string;
-  };
-  tenant: TenantRecord | null;
-  currentWorkspace: WorkspaceRecord | null;
-  workspaces: WorkspaceRecord[];
-  access: {
-    role: string;
-    status: string;
-    permissions: string[];
-    grants?: string[];
-    revokes?: string[];
-    defaultPermissions?: string[];
-    effectivePermissions?: string[];
-    roleTemplateId?: string;
-  };
-  preferences: {
-    locale: string;
-    timezone: string;
-    theme: string;
-    defaultMode: string;
-    riskReviewRequired: boolean;
-    notificationChannels: string[];
-  };
-  roleTemplates: UserRoleTemplate[];
-  accessSummary: {
-    role: string;
-    roleLabel?: string;
-    status: string;
-    defaultPermissions: string[];
-    effectivePermissions: string[];
-    workspaceRole?: string;
-    workspaceLabel?: string;
-    workspaceDefaultPermissions?: string[];
-    workspaceEffectivePermissions?: string[];
-    scopedPermissions?: string[];
-    grants?: string[];
-    revokes?: string[];
-    workspaceGrants?: string[];
-    workspaceRevokes?: string[];
-    addedPermissions: string[];
-    removedPermissions: string[];
-    sessionPermissions: string[];
-    sessionAddedPermissions: string[];
-    sessionRemovedPermissions: string[];
-    isSessionAligned: boolean;
-  };
-};
-
-export type UserAccountSnapshot = UserAccountProfileSnapshot & {
-  subscription: {
-    plan: string;
-    status: string;
-  };
-  brokerBindings: UserBrokerBinding[];
-  brokerSummary: {
-    total: number;
-    connected: number;
-    requiresAttention: number;
-    liveBindings: number;
-    paperBindings: number;
-    defaultBindingId: string;
-    defaultProvider: string;
-    defaultStatus: string;
-    defaultHealthStatus: string;
-    lastSyncAt: string;
-  };
-  session: OperatorSession;
-  updatedAt: string;
-};
-
-export type UserPreferencesUpdateSnapshot = {
-  ok: boolean;
-  preferences: UserAccountProfileSnapshot['preferences'];
-  session?: OperatorSession;
-};
-
-export type UserAccessUpdateSnapshot = {
-  ok: boolean;
-  access: UserAccountProfileSnapshot['access'];
-  accessSummary?: UserAccountProfileSnapshot['accessSummary'];
-  session?: OperatorSession;
-};
-
-export type UserRoleTemplateSnapshot = {
-  ok: boolean;
-  roleTemplates: UserRoleTemplate[];
-};
-
-export type UserWorkspaceSnapshot = {
-  ok: boolean;
-  tenant: TenantRecord | null;
-  currentWorkspace: WorkspaceRecord | null;
-  workspaces: WorkspaceRecord[];
-};
-
-export type UserWorkspaceUpdateSnapshot = {
-  ok: boolean;
-  tenant: TenantRecord | null;
-  currentWorkspace: WorkspaceRecord | null;
-  workspaces: WorkspaceRecord[];
-  session?: OperatorSession;
-  error?: string;
-};
-
-export type UserProfileUpdateSnapshot = {
-  ok: boolean;
-  profile: UserAccountProfileSnapshot['profile'];
-  session?: OperatorSession;
-};
-
-export type UserBrokerBindingsSnapshot = {
-  ok: boolean;
-  bindings: UserBrokerBinding[];
-  summary?: UserAccountSnapshot['brokerSummary'];
-  accessSummary?: UserAccountProfileSnapshot['accessSummary'];
-};
-
-export type UserBrokerBindingSaveSnapshot = {
-  ok: boolean;
-  binding: UserBrokerBinding;
-  bindings?: UserBrokerBinding[];
-  summary?: UserAccountSnapshot['brokerSummary'];
-  error?: string;
-};
-
-export type UserBrokerBindingRuntimeSnapshot = {
-  ok: boolean;
-  binding: UserBrokerBinding;
-  runtime: {
-    adapter: string;
-    connected: boolean;
-    customBrokerConfigured: boolean;
-    alpacaConfigured: boolean;
-    status: string;
-    lastCheckedAt: string;
-    mismatch: boolean;
-  };
-};
-
-export type UserBrokerBindingDeleteSnapshot = {
-  ok: boolean;
-  binding?: UserBrokerBinding;
-  bindings?: UserBrokerBinding[];
-  error?: string;
 };
 
 export type ExecutionRuntimeEvent = {
@@ -707,6 +531,8 @@ export type ExecutionPlanDetailResponse = {
 
 export type ExecutionWorkbenchResponse = {
   ok: boolean;
+  plans?: ExecutionPlanRecord[];
+  runtimeEvents?: ExecutionRuntimeEvent[];
   asOf: string;
   summary: {
     totalPlans: number;
@@ -823,75 +649,32 @@ export type StrategyCatalogSnapshot = {
   strategies: StrategyCatalogItem[];
 };
 
+export type StrategyCatalogListSnapshot = {
+  ok: boolean;
+  strategies: StrategyCatalogItem[];
+};
+
+export type BacktestRunListSnapshot = {
+  ok: boolean;
+  runs: BacktestRunItem[];
+};
+
+export type BacktestResultListSnapshot = {
+  ok: boolean;
+  results: BacktestResultRecord[];
+};
+
+export type ResearchCoreSnapshot = {
+  strategies: StrategyCatalogItem[];
+  runs: BacktestRunItem[];
+  results: BacktestResultRecord[];
+};
+
 export type StrategyCatalogDetailSnapshot = {
   ok: boolean;
   strategy?: StrategyCatalogItem;
-  latestRun?: BacktestRunItem | null;
   recentRuns?: BacktestRunItem[];
-  latestResult?: BacktestResultRecord | null;
   recentResults?: BacktestResultRecord[];
-  latestEvaluation?: ResearchEvaluationRecord | null;
-  recentEvaluations?: ResearchEvaluationRecord[];
-  latestReport?: ResearchReportRecord | null;
-  recentReports?: ResearchReportRecord[];
-  researchTasks?: ResearchTaskRecord[];
-  workflows?: WorkflowRunRecord[];
-  governanceActions?: ResearchGovernanceActionRecord[];
-  replaySummary?: {
-    totalEvents: number;
-    registryEvents: number;
-    researchEvents: number;
-    reviewEvents: number;
-    governanceEvents: number;
-    executionEvents: number;
-    latestAt: string;
-    latestRunId: string;
-    latestResultId: string;
-    latestEvaluationId: string;
-    latestReportId: string;
-  };
-  replayTimeline?: Array<{
-    id: string;
-    eventType:
-      | 'audit'
-      | 'task'
-      | 'workflow'
-      | 'run'
-      | 'result'
-      | 'evaluation'
-      | 'report'
-      | 'governance'
-      | 'execution';
-    lane: string;
-    title: string;
-    detail: string;
-    at: string;
-    reference: string;
-    linkedRunId?: string;
-    linkedWorkflowRunId?: string;
-    linkedResultId?: string;
-    metrics: Array<{
-      label: string;
-      value: string;
-    }>;
-  }>;
-  promotionReadiness?: {
-    level: 'ready' | 'review' | 'blocked';
-    headline: string;
-    recommendedAction: string;
-    reasons: string[];
-  } | null;
-  executionCandidatePreview?: {
-    mode: 'paper' | 'live';
-    capital: number;
-    orderCount: number;
-    riskStatus: 'approved' | 'review' | 'blocked';
-    approvalState: 'not_required' | 'required';
-    summary: string;
-    reasons: string[];
-    orders: StrategyExecutionOrder[];
-  } | null;
-  latestExecutionHandoff?: ExecutionCandidateHandoffRecord | null;
   error?: string;
   message?: string;
 };
@@ -926,49 +709,6 @@ export type BacktestRunItem = {
   dataSource?: string;
 };
 
-export type ResearchTaskRecord = {
-  id: string;
-  taskType: 'backtest-run' | 'parameter-optimization' | 'research-report' | 'strategy-evaluation';
-  status: 'queued' | 'running' | 'completed' | 'needs_review' | 'failed' | 'canceled';
-  title: string;
-  summary: string;
-  strategyId: string;
-  strategyName: string;
-  workflowRunId: string;
-  runId: string;
-  windowLabel: string;
-  requestedBy: string;
-  lastActor: string;
-  resultLabel: string;
-  latestCheckpoint: string;
-  priority: 'normal' | 'high';
-  createdAt: string;
-  updatedAt: string;
-  startedAt: string;
-  completedAt: string;
-  metadata: Record<string, unknown>;
-};
-
-export type ResearchTaskSummarySnapshot = {
-  total: number;
-  queued: number;
-  running: number;
-  needsReview: number;
-  completed: number;
-  failed: number;
-  active: number;
-  byType: Array<{
-    taskType: string;
-    count: number;
-  }>;
-  byStrategy: Array<{
-    strategyId: string;
-    strategyName: string;
-    count: number;
-    activeCount: number;
-  }>;
-};
-
 export type BacktestResultRecord = {
   id: string;
   runId: string;
@@ -986,267 +726,17 @@ export type BacktestResultRecord = {
   sharpe: number;
   winRatePct: number;
   turnoverPct: number;
-  benchmarkReturnPct: number;
-  excessReturnPct: number;
+  benchmarkReturnPct: number | null;
+  excessReturnPct: number | null;
   reviewVerdict: string;
   createdAt: string;
   updatedAt: string;
   metadata: Record<string, unknown>;
 };
 
-export type BacktestResultSummarySnapshot = {
-  total: number;
-  completed: number;
-  needsReview: number;
-  failed: number;
-  averageSharpe: number;
-  averageReturnPct: number;
-  averageExcessReturnPct: number;
-  latestGeneratedAt: string;
-};
-
-export type ResearchEvaluationRecord = {
-  id: string;
-  runId: string;
-  resultId: string;
-  strategyId: string;
-  strategyName: string;
-  verdict: 'promote' | 'prepare_execution' | 'rework' | 'blocked';
-  scoreBand: 'strong' | 'watch' | 'weak';
-  readiness: 'candidate' | 'paper' | 'live' | 'hold';
-  recommendedAction: string;
-  summary: string;
-  actor: string;
-  createdAt: string;
-  metadata: Record<string, unknown>;
-};
-
-export type ResearchEvaluationSummarySnapshot = {
-  total: number;
-  promote: number;
-  prepareExecution: number;
-  rework: number;
-  blocked: number;
-  latestCreatedAt: string;
-  byStrategy: Array<{
-    strategyId: string;
-    strategyName: string;
-    count: number;
-    latestVerdict: string;
-  }>;
-};
-
-export type ResearchReportRecord = {
-  id: string;
-  evaluationId: string;
-  workflowRunId: string;
-  runId: string;
-  resultId: string;
-  strategyId: string;
-  strategyName: string;
-  title: string;
-  verdict: 'promote' | 'prepare_execution' | 'rework' | 'blocked';
-  readiness: 'candidate' | 'paper' | 'live' | 'hold';
-  executiveSummary: string;
-  promotionCall: string;
-  executionPreparation: string;
-  riskNotes: string;
-  createdAt: string;
-  updatedAt: string;
-  metadata: Record<string, unknown>;
-};
-
-export type ResearchReportSummarySnapshot = {
-  total: number;
-  promote: number;
-  prepareExecution: number;
-  rework: number;
-  blocked: number;
-  latestCreatedAt: string;
-  byStrategy: Array<{
-    strategyId: string;
-    strategyName: string;
-    count: number;
-    latestVerdict: string;
-  }>;
-};
-
-export type ResearchWorkbenchLaneSnapshot = {
-  key: 'ready-promote' | 'ready-execution' | 'await-report' | 'await-evaluation' | 'blocked';
-  label: string;
-  count: number;
-  headline: string;
-  strategyIds: string[];
-};
-
-export type ResearchWorkbenchQueueEntry = {
-  strategyId: string;
-  strategyName: string;
-  strategyStatus: string;
-  latestRunId: string;
-  latestRunLabel: string;
-  latestResultId: string;
-  latestResultStage: string;
-  latestResultStatus: string;
-  evaluationVerdict: string;
-  reportVerdict: string;
-  readiness: string;
-  recommendedAction: string;
-  reportStatus: 'ready' | 'pending' | 'missing';
-  reportTaskStatus: string;
-  annualizedReturnPct: number | null;
-  maxDrawdownPct: number | null;
-  sharpe: number | null;
-  excessReturnPct: number | null;
-  updatedAt: string;
-};
-
-export type ResearchWorkbenchComparisonEntry = {
-  strategyId: string;
-  strategyName: string;
-  strategyStatus: string;
-  baseline: boolean;
-  champion: boolean;
-  latestRunId: string;
-  latestRunLabel: string;
-  resultVersion: number | null;
-  resultStage: string;
-  resultStatus: string;
-  annualizedReturnPct: number | null;
-  maxDrawdownPct: number | null;
-  sharpe: number | null;
-  excessReturnPct: number | null;
-  baselineReturnGapPct: number | null;
-  baselineSharpeGap: number | null;
-  baselineDrawdownGapPct: number | null;
-  championReturnGapPct: number | null;
-  championSharpeGap: number | null;
-  championDrawdownGapPct: number | null;
-  comparisonBand:
-    | 'baseline'
-    | 'champion'
-    | 'outperforming_baseline'
-    | 'challenger'
-    | 'trailing'
-    | 'forming';
-  evaluationVerdict: string;
-  reportVerdict: string;
-  promotionReadiness: string;
-  recommendedAction: string;
-  updatedAt: string;
-};
-
-export type ResearchWorkbenchCoverageEntry = {
-  strategyId: string;
-  strategyName: string;
-  strategyStatus: string;
-  baseline: boolean;
-  champion: boolean;
-  coverage: 'full' | 'report_pending' | 'evaluation_pending' | 'result_pending';
-  note: string;
-  latestRunId: string;
-  updatedAt: string;
-};
-
-export type ResearchGovernanceActionRecord = {
-  id: string;
-  type: string;
-  title: string;
-  detail: string;
-  actor: string;
-  level: string;
-  createdAt: string;
-  metadata: Record<string, unknown>;
-};
-
-export type ResearchWorkbenchSnapshot = {
-  ok: boolean;
-  asOf: string;
-  summary: {
-    totalStrategies: number;
-    activeStrategies: number;
-    candidateStrategies: number;
-    readyToPromote: number;
-    readyForExecution: number;
-    waitingForReport: number;
-    needsEvaluation: number;
-    blocked: number;
-    staleStrategies: number;
-    baselines: number;
-    champions: number;
-  };
-  comparisonSummary: {
-    baselineStrategyId: string;
-    baselineStrategyName: string;
-    championStrategyId: string;
-    championStrategyName: string;
-    baselineUpdatedAt: string;
-    championUpdatedAt: string;
-    comparedStrategies: number;
-    outperformingBaseline: number;
-    nearChampion: number;
-    trailingBaseline: number;
-  };
-  lanes: ResearchWorkbenchLaneSnapshot[];
-  actionSummary: {
-    total: number;
-    promote: number;
-    refreshBacktests: number;
-    evaluate: number;
-    latestCreatedAt: string;
-  };
-  recentActions: ResearchGovernanceActionRecord[];
-  promotionQueue: ResearchWorkbenchQueueEntry[];
-  comparisons: ResearchWorkbenchComparisonEntry[];
-  comparisonInsights: Array<{
-    strategyId: string;
-    strategyName: string;
-    strategyStatus: string;
-    comparisonBand:
-      | 'baseline'
-      | 'champion'
-      | 'outperforming_baseline'
-      | 'challenger'
-      | 'trailing'
-      | 'forming';
-    headline: string;
-    detail: string;
-    baselineReturnGapPct: number | null;
-    championReturnGapPct: number | null;
-    baselineSharpeGap: number | null;
-    championSharpeGap: number | null;
-    updatedAt: string;
-  }>;
-  coverage: ResearchWorkbenchCoverageEntry[];
-};
-
-export type BacktestSummarySnapshot = {
-  ok: boolean;
-  asOf: string;
-  queuedRuns: number;
-  runningRuns: number;
-  completedRuns: number;
-  failedRuns?: number;
-  candidateStrategies: number;
-  promotedStrategies: number;
-  averageSharpe: number;
-  averageReturnPct: number;
-  reviewQueue: number;
-  dataSource: string;
-};
-
 export type BacktestRunDetailSnapshot = {
   ok: boolean;
   run?: BacktestRunItem;
-  strategy?: StrategyCatalogItem | null;
-  workflow?: WorkflowRunRecord | null;
-  researchTask?: ResearchTaskRecord | null;
-  latestResult?: BacktestResultRecord | null;
-  results?: BacktestResultRecord[];
-  latestEvaluation?: ResearchEvaluationRecord | null;
-  evaluations?: ResearchEvaluationRecord[];
-  latestReport?: ResearchReportRecord | null;
-  reports?: ResearchReportRecord[];
   error?: string;
   message?: string;
 };
@@ -1257,6 +747,9 @@ export type StrategyExecutionOrder = {
   qty: number;
   weight: number;
   rationale: string;
+  orderType?: 'market' | 'limit' | 'stop';
+  price?: number;
+  clientOrderId?: string;
 };
 
 export type StrategyExecutionRequest = {
@@ -1391,27 +884,6 @@ export type StateCycleResult = {
   resolution: ControlPlaneResolution;
 };
 
-export type ResearchHubSnapshot = {
-  ok: boolean;
-  asOf: string;
-  summary: BacktestSummarySnapshot;
-  taskSummary: ResearchTaskSummarySnapshot;
-  resultSummary: BacktestResultSummarySnapshot;
-  evaluationSummary?: ResearchEvaluationSummarySnapshot;
-  reportSummary?: ResearchReportSummarySnapshot;
-  workbench?: ResearchWorkbenchSnapshot;
-  governanceSummary?: ResearchWorkbenchSnapshot['actionSummary'];
-  handoffSummary?: ExecutionCandidateHandoffSnapshot['summary'];
-  strategies: StrategyCatalogItem[];
-  runs: BacktestRunItem[];
-  tasks: ResearchTaskRecord[];
-  results: BacktestResultRecord[];
-  evaluations?: ResearchEvaluationRecord[];
-  reports?: ResearchReportRecord[];
-  governanceActions?: ResearchGovernanceActionRecord[];
-  handoffs?: ExecutionCandidateHandoffRecord[];
-};
-
 export type MarketProviderStatusSnapshot = {
   asOf: string;
   provider: string;
@@ -1419,6 +891,15 @@ export type MarketProviderStatusSnapshot = {
   fallback: boolean;
   message: string;
   symbolCount: number;
+};
+
+export type RuntimeHealthSnapshot = {
+  ok: boolean;
+  tradingMode: string;
+  brokerAdapter: string;
+  brokerConfigured: boolean;
+  liveTradingEnabled: boolean;
+  liveTradingDisabledReason: string;
 };
 
 export type WorkerHeartbeatRecord = {
@@ -1776,138 +1257,46 @@ export type OperationsWorkbenchResponse = {
   };
 };
 
+export type RiskParameters = {
+  maxPositionWeightPct: number;
+  maxDailyLossPct: number;
+  maxDrawdownPct: number;
+  requireApprovalAboveNotional: number;
+};
+
+export type KillSwitchState = {
+  active: boolean;
+  activatedAt: string | null;
+  activatedBy: string | null;
+  reason: string | null;
+};
+
+export type RiskEvent = {
+  id: string;
+  severity: string;
+  status: string;
+  summary: string;
+  createdAt: string;
+};
+
 export type RiskWorkbenchResponse = {
   ok: boolean;
   generatedAt: string;
   posture: {
-    status: 'healthy' | 'warn' | 'critical';
+    status: 'healthy' | 'warn' | 'blocked' | 'unknown';
     title: string;
     detail: string;
   };
   summary: {
     openRiskEvents: number;
-    riskOffEvents: number;
     approvalRequired: number;
     blockedExecutions: number;
-    reviewBacktests: number;
-    openRiskIncidents: number;
-    liveExposurePct: number;
-    liveEquity: number;
     brokerConnected: boolean;
-    concentrationPct: number;
-    drawdownAlerts: number;
-    complianceAlerts: number;
-    emergencyActions: number;
-    schedulerAttention: number;
   };
-  lanes: Array<{
-    key:
-      | 'risk-events'
-      | 'execution-review'
-      | 'backtest-review'
-      | 'incidents'
-      | 'portfolio'
-      | 'drawdown'
-      | 'compliance'
-      | 'emergency'
-      | 'scheduler'
-      | 'broker';
-    title: string;
-    status: string;
-    detail: string;
-    primaryCount: number;
-    secondaryCount: number;
-    updatedAt: string;
-  }>;
-  runbook: Array<{
-    key:
-      | 'review-risk-off'
-      | 'clear-review-queue'
-      | 'inspect-live-exposure'
-      | 'triage-risk-incidents'
-      | 'review-scheduler-drift'
-      | 'check-compliance-alerts'
-      | 'release-emergency-brake';
-    priority: 'now' | 'next';
-    title: string;
-    detail: string;
-    count: number;
-  }>;
-  policies?: Array<{
-    id: string;
-    name: string;
-    rules: { dimension: string; limit: unknown; severity: string }[];
-    isActive: boolean;
-  }>;
-  assessments?: Array<{
-    entityId: string;
-    entityType: string;
-    passed: boolean;
-    overallSeverity: string;
-    findings: { dimension: string; message: string; severity: string }[];
-  }>;
-  killSwitch?: {
-    active: boolean;
-    activatedAt: string | null;
-    activatedBy: string | null;
-    reason: string | null;
-  };
-  reviewQueue: {
-    riskEvents: Array<NonNullable<MonitoringStatusSnapshot['recent']['latestRiskEvent']>>;
-    executionPlans: ExecutionPlanRecord[];
-    backtestRuns: BacktestRunItem[];
-    incidents: IncidentRecord[];
-    schedulerTicks: Array<NonNullable<MonitoringStatusSnapshot['recent']['latestSchedulerTick']>>;
-  };
-  recent: {
-    riskEvents: Array<NonNullable<MonitoringStatusSnapshot['recent']['latestRiskEvent']>>;
-    executionPlans: ExecutionPlanRecord[];
-    backtestRuns: BacktestRunItem[];
-    incidents: IncidentRecord[];
-    brokerSnapshot: BrokerAccountSnapshotRecord | null;
-    schedulerTicks: Array<NonNullable<MonitoringStatusSnapshot['recent']['latestSchedulerTick']>>;
-  };
-  linkage: RiskSchedulerLinkageSnapshot;
+  parameters: RiskParameters;
+  killSwitch: KillSwitchState;
+  events: RiskEvent[];
   analytics?: RiskAnalytics;
-};
-
-export type RiskRunbookActionKey =
-  | 'review-risk-off'
-  | 'clear-review-queue'
-  | 'inspect-live-exposure'
-  | 'triage-risk-incidents'
-  | 'review-scheduler-drift'
-  | 'check-compliance-alerts'
-  | 'release-emergency-brake';
-
-export type RiskPolicyActionResponse = {
-  ok: boolean;
-  action: {
-    key: RiskRunbookActionKey;
-    actor: string;
-    title: string;
-    detail: string;
-    level: 'info' | 'warn' | 'critical';
-    executedAt: string;
-    linkedIncidentIds: string[];
-    linkedRiskEventIds: string[];
-    linkedExecutionPlanIds: string[];
-    linkedBacktestRunIds: string[];
-    linkedSchedulerTickIds: string[];
-  };
-  operatorAction: {
-    id: string;
-    type: string;
-    actor: string;
-    title: string;
-    detail: string;
-    level: string;
-    createdAt: string;
-    metadata?: Record<string, unknown>;
-  };
-  riskEvent: NonNullable<MonitoringStatusSnapshot['recent']['latestRiskEvent']>;
-  incidents: IncidentRecord[];
-  workbench: RiskWorkbenchResponse;
 };
 
 export type RiskSchedulerLinkageSnapshot = {
@@ -2350,7 +1739,7 @@ export type IncidentDetailResponse = {
 
 export type RiskEventDetailResponse = {
   ok: boolean;
-  event: MonitoringStatusSnapshot['recent']['latestRiskEvent'] | null;
+  event: RiskEvent | null;
 };
 
 export type WorkflowRunDetailResponse = {
@@ -2358,23 +1747,21 @@ export type WorkflowRunDetailResponse = {
   workflow: WorkflowRunRecord | null;
 };
 
-export type BacktestRunCreateRequest = {
+export type BacktestWindowLabel = '30D' | '90D' | '1Y';
+
+export type BacktestRunRequest = {
   strategyId: string;
-  windowLabel?: string;
-  requestedBy?: string;
-  maxAttempts?: number;
+  windowLabel: BacktestWindowLabel;
+  initialCapital?: number;
+  universe?: string[];
 };
+
+export type BacktestRunCreateRequest = BacktestRunRequest;
 
 export type BacktestRunCreateSnapshot = {
   ok: boolean;
   run: BacktestRunItem;
-  researchTask?: ResearchTaskRecord | null;
-  latestResult?: BacktestResultRecord | null;
-  workflow: {
-    id: string;
-    workflowId: string;
-    status: string;
-  };
+  result: BacktestResultRecord;
 };
 
 export type WorkflowStepRecord = {
@@ -2417,13 +1804,17 @@ export type TradingSystemContextValue = {
   session: OperatorSession | null;
   hasPermission: (permission: string) => boolean;
   refreshSession: () => Promise<OperatorSession | null>;
+  refreshData: () => Promise<void>;
   actionGuardNotice: { permission: string; action: string } | null;
+  liveIntentApprovalError: string;
+  liveIntentApprovalBusyId: string;
+  resolvedLiveIntentRequestIds: string[];
   clearActionGuardNotice: () => void;
   setMode: (mode: TradingState['mode']) => void;
   updateToggle: (key: keyof TradingState['toggles'], value: boolean) => void;
   cancelLiveOrder: (orderId: string) => Promise<void>;
-  approveLiveIntent: (clientOrderId: string) => void;
-  rejectLiveIntent: (clientOrderId: string) => void;
+  approveLiveIntent: (clientOrderId: string) => void | Promise<void>;
+  rejectLiveIntent: (clientOrderId: string) => void | Promise<void>;
 };
 
 export type ResearchHypothesis = {

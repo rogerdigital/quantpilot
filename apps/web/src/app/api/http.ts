@@ -1,4 +1,16 @@
-export const API_PREFIX = '/api/v1';
+const apiBaseUrl = String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+
+export const API_PREFIX = `${apiBaseUrl}/api/v1`;
+
+export class ApiResponseError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiResponseError';
+    this.status = status;
+  }
+}
 
 export class ApiPermissionError extends Error {
   missingPermission?: string;
@@ -61,5 +73,9 @@ export async function assertOk(response: Response) {
 export async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init);
   await assertOk(response);
+  const contentType = response.headers.get('content-type') || '';
+  if (!/(?:^|;)\s*application\/(?:[\w.+-]+\+)?json(?:\s*;|$)/i.test(contentType)) {
+    throw new ApiResponseError('API returned a non-JSON response.', response.status);
+  }
   return response.json();
 }

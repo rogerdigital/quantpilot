@@ -1,60 +1,83 @@
+// @vitest-environment jsdom
+
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { useRiskWorkbench } from './useRiskWorkbench.ts';
 
-describe('RiskPolicyEditor', () => {
-  it('renders empty state', async () => {
-    const { RiskPolicyEditor } = await import('./RiskPolicyEditor.tsx');
-    const html = renderToStaticMarkup(<RiskPolicyEditor policies={[]} locale="en" />);
-    expect(html).toContain('No risk policies');
+const mockFetchRiskWorkbench = vi.fn();
+
+vi.mock('../../app/api/controlPlane.ts', () => ({
+  fetchRiskWorkbench: (...args: unknown[]) => mockFetchRiskWorkbench(...args),
+}));
+
+describe('useRiskWorkbench', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
   });
 
-  it('renders policy with rules', async () => {
-    const { RiskPolicyEditor } = await import('./RiskPolicyEditor.tsx');
-    const policies = [
-      {
-        id: 'rp-1',
-        name: 'Default Policy',
-        isActive: true,
-        rules: [
-          { dimension: 'max_leverage', limit: 1.5, severity: 'blocker' },
-          { dimension: 'allowed_universe', limit: ['AAPL', 'MSFT'], severity: 'blocker' },
-        ],
+  it('keeps a previous healthy snapshot visible while a background refresh is pending', async () => {
+    const healthy = {
+      ok: true,
+      generatedAt: '2026-06-14T10:00:00.000Z',
+      posture: { status: 'healthy', title: 'Clear', detail: 'No blockers.' },
+      summary: {
+        openRiskEvents: 0,
+        approvalRequired: 0,
+        blockedExecutions: 0,
+        brokerConnected: true,
       },
-    ];
-    const html = renderToStaticMarkup(<RiskPolicyEditor policies={policies} locale="en" />);
-    expect(html).toContain('Default Policy');
-    expect(html).toContain('Active');
-    expect(html).toContain('max_leverage');
-    expect(html).toContain('1.5');
-    expect(html).toContain('AAPL, MSFT');
-  });
-});
-
-describe('RiskAssessmentPanel', () => {
-  it('renders empty state', async () => {
-    const { RiskAssessmentPanel } = await import('./RiskAssessmentPanel.tsx');
-    const html = renderToStaticMarkup(<RiskAssessmentPanel assessments={[]} locale="en" />);
-    expect(html).toContain('No assessments');
-  });
-
-  it('renders blocked assessment with findings', async () => {
-    const { RiskAssessmentPanel } = await import('./RiskAssessmentPanel.tsx');
-    const assessments = [
-      {
-        entityId: 'exec-1',
-        entityType: 'execution',
-        passed: false,
-        overallSeverity: 'blocker',
-        findings: [
-          { dimension: 'max_order_notional', message: 'Order too large', severity: 'blocker' },
-        ],
+      parameters: {
+        maxPositionWeightPct: 20,
+        maxDailyLossPct: 3,
+        maxDrawdownPct: 10,
+        requireApprovalAboveNotional: 25000,
       },
-    ];
-    const html = renderToStaticMarkup(
-      <RiskAssessmentPanel assessments={assessments} locale="en" />
-    );
-    expect(html).toContain('Blocked');
-    expect(html).toContain('Order too large');
+      killSwitch: { active: false, activatedAt: null, activatedBy: null, reason: null },
+      events: [],
+    };
+    mockFetchRiskWorkbench.mockResolvedValueOnce(healthy);
+    const { result, rerender } = renderHook(({ refreshKey }) => useRiskWorkbench(refreshKey), {
+      initialProps: { refreshKey: 'first' },
+    });
+    await waitFor(() => expect(result.current.data).toEqual(healthy));
+
+    mockFetchRiskWorkbench.mockReturnValueOnce(new Promise(() => undefined));
+    rerender({ refreshKey: 'second' });
+
+    expect(result.current.loading).toBe(false);
+    expect(result.current.data).toEqual(healthy);
+  });
+
+  it('retries a failed request from the hook action', async () => {
+    const healthy = {
+      ok: true,
+      generatedAt: new Date().toISOString(),
+      posture: { status: 'healthy', title: 'Clear', detail: 'No blockers.' },
+      summary: {
+        openRiskEvents: 0,
+        approvalRequired: 0,
+        blockedExecutions: 0,
+        brokerConnected: true,
+      },
+      parameters: {
+        maxPositionWeightPct: 20,
+        maxDailyLossPct: 3,
+        maxDrawdownPct: 10,
+        requireApprovalAboveNotional: 25000,
+      },
+      killSwitch: { active: false, activatedAt: null, activatedBy: null, reason: null },
+      events: [],
+    };
+    mockFetchRiskWorkbench.mockRejectedValueOnce(new Error('offline'));
+    const { result } = renderHook(() => useRiskWorkbench());
+    await waitFor(() => expect(result.current.error).toBe('offline'));
+
+    mockFetchRiskWorkbench.mockResolvedValueOnce(healthy);
+    act(() => result.current.retry());
+
+    await waitFor(() => expect(result.current.data).toEqual(healthy));
+    expect(mockFetchRiskWorkbench).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -68,7 +91,7 @@ describe('KillSwitchPanel', () => {
       />
     );
     expect(html).toContain('Inactive');
-    expect(html).toContain('Typed confirmation required');
+    expect(html).toContain('Server state');
   });
 
   it('renders active state with details', async () => {

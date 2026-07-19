@@ -1,7 +1,6 @@
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useThemeContext } from '../../hooks/ThemeProvider.tsx';
-import { useMarketProviderStatus } from '../../hooks/useMarketProviderStatus.ts';
 import { useSettingsNavigation } from '../../modules/console/console.hooks.ts';
 import { type ConsolePageKey, copy, useLocale } from '../../modules/console/console.i18n.tsx';
 import {
@@ -10,6 +9,8 @@ import {
 } from '../../modules/console/console.routes.tsx';
 import {
   connectionLabel,
+  controlPlaneStateMessage,
+  controlPlaneViewState,
   integrationTone,
   translateEngineStatus,
   translateMode,
@@ -43,11 +44,9 @@ import {
   sidebar,
   sidebarBlock,
   sidebarCollapsed,
-  sidebarLabel,
   sidebarToggle,
   toolbarActions,
   toolbarCopy,
-  toolbarKicker,
   toolbarSub,
   toolbarTitle,
   topbarMeta,
@@ -265,10 +264,13 @@ const MonitorIcon = () => (
   </svg>
 );
 
-function GlobalToolbar({ onCommandOpen }: { onCommandOpen: () => void }) {
+export function GlobalToolbar({
+  onCommandOpen,
+}: {
+  onCommandOpen: (opener?: HTMLElement) => void;
+}) {
   const { locale, setLocale } = useLocale();
   const { state } = useTradingSystem();
-  const { status: marketStatus } = useMarketProviderStatus(state.controlPlane.lastSyncAt);
   const goToSettings = useSettingsNavigation();
   const { mode, setTheme, resolved } = useThemeContext();
   const [localeOpen, setLocaleOpen] = useState(false);
@@ -276,8 +278,11 @@ function GlobalToolbar({ onCommandOpen }: { onCommandOpen: () => void }) {
   const localeMenuRef = useRef<HTMLDivElement | null>(null);
   const themeMenuRef = useRef<HTMLDivElement | null>(null);
   const localeLabel = locale === 'zh' ? '中文' : 'English';
-  const marketConnected = marketStatus?.connected ?? state.integrationStatus.marketData.connected;
-  const marketDegraded = marketStatus?.fallback ?? !marketConnected;
+  const viewState = controlPlaneViewState(state);
+  const cycleReady = viewState === 'content';
+  const marketConnected = cycleReady && state.integrationStatus.marketData.connected;
+  const marketDegraded = !cycleReady && (viewState === 'stale' || viewState === 'error');
+  const unavailableLabel = controlPlaneStateMessage(locale, viewState);
 
   useEffect(() => {
     if (!localeOpen) return;
@@ -323,7 +328,7 @@ function GlobalToolbar({ onCommandOpen }: { onCommandOpen: () => void }) {
         <button
           type="button"
           className="toolbar-pill toolbar-pill-button toolbar-search-pill"
-          onClick={onCommandOpen}
+          onClick={(event) => onCommandOpen(event.currentTarget)}
           aria-label="Open command palette (⌘K)"
         >
           <span className="toolbar-pill-main">
@@ -335,18 +340,30 @@ function GlobalToolbar({ onCommandOpen }: { onCommandOpen: () => void }) {
         </button>
         <button
           type="button"
-          className={`toolbar-pill toolbar-pill-button tone-${integrationTone(marketConnected, marketDegraded)}`}
+          className={`toolbar-pill toolbar-pill-button tone-${
+            cycleReady ? integrationTone(marketConnected) : marketDegraded ? 'warn' : 'muted'
+          }`}
           onClick={() => goToSettings('integrations')}
         >
           <span className="toolbar-pill-main">
             <span className="status-dot" aria-hidden="true" />
             <span className="toolbar-pill-label">{copy[locale].labels.marketData}</span>
           </span>
-          <strong>{connectionLabel(locale, marketConnected, marketDegraded)}</strong>
+          <strong>
+            {cycleReady
+              ? connectionLabel(locale, marketConnected, marketDegraded)
+              : unavailableLabel}
+          </strong>
         </button>
         <button
           type="button"
-          className={`toolbar-pill toolbar-pill-button tone-${integrationTone(state.integrationStatus.broker.connected, false, true)}`}
+          className={`toolbar-pill toolbar-pill-button tone-${
+            cycleReady
+              ? integrationTone(state.integrationStatus.broker.connected, false, true)
+              : marketDegraded
+                ? 'warn'
+                : 'muted'
+          }`}
           onClick={() => goToSettings('integrations')}
         >
           <span className="toolbar-pill-main">
@@ -354,7 +371,9 @@ function GlobalToolbar({ onCommandOpen }: { onCommandOpen: () => void }) {
             <span className="toolbar-pill-label">{copy[locale].labels.broker}</span>
           </span>
           <strong>
-            {connectionLabel(locale, state.integrationStatus.broker.connected, false, true)}
+            {cycleReady
+              ? connectionLabel(locale, state.integrationStatus.broker.connected, false, true)
+              : unavailableLabel}
           </strong>
         </button>
         <div className="locale-switch-wrap" ref={localeMenuRef}>
@@ -400,6 +419,7 @@ function GlobalToolbar({ onCommandOpen }: { onCommandOpen: () => void }) {
           <button
             type="button"
             className="theme-trigger"
+            aria-label={locale === 'zh' ? '主题' : 'Theme'}
             aria-haspopup="menu"
             aria-expanded={themeOpen}
             onClick={() => setThemeOpen((c) => !c)}
@@ -467,27 +487,65 @@ export type TabPanelProps = {
 };
 
 export function TabPanel({ tabs, defaultTab }: TabPanelProps) {
-  const [active, setActive] = useState(defaultTab ?? tabs[0]?.key ?? '');
-  const current = tabs.find((t) => t.key === active) ?? tabs[0];
+  const [active, setActive] = useState(() =>
+    defaultTab && tabs.some((tab) => tab.key === defaultTab) ? defaultTab : (tabs[0]?.key ?? '')
+  );
+  const groupId = useId();
+  const tabRefs = useRef(new Map<string, HTMLButtonElement>());
+
+  const moveTabFocus = (currentIndex: number, delta: number) => {
+    if (tabs.length === 0) return;
+    const nextIndex = (currentIndex + delta + tabs.length) % tabs.length;
+    const next = tabs[nextIndex];
+    if (!next) return;
+    setActive(next.key);
+    tabRefs.current.get(next.key)?.focus();
+  };
+
   return (
     <div className="tab-panel">
       <div className="tab-panel-bar" role="tablist">
-        {tabs.map((t) => (
+        {tabs.map((t, index) => (
           <button
             key={t.key}
+            ref={(element) => {
+              if (element) tabRefs.current.set(t.key, element);
+              else tabRefs.current.delete(t.key);
+            }}
             type="button"
             role="tab"
+            id={`${groupId}-${t.key}-tab`}
+            aria-controls={`${groupId}-${t.key}-panel`}
             aria-selected={t.key === active}
+            tabIndex={t.key === active ? 0 : -1}
             className={`tab-panel-tab${t.key === active ? ' active' : ''}`}
             onClick={() => setActive(t.key)}
+            onKeyDown={(event) => {
+              if (event.key === 'ArrowRight') {
+                event.preventDefault();
+                moveTabFocus(index, 1);
+              } else if (event.key === 'ArrowLeft') {
+                event.preventDefault();
+                moveTabFocus(index, -1);
+              }
+            }}
           >
             {t.label}
           </button>
         ))}
       </div>
-      <div className="tab-panel-content" role="tabpanel">
-        {current?.content ?? null}
-      </div>
+      {tabs.map((tab) => (
+        <div
+          key={tab.key}
+          className="tab-panel-content"
+          role="tabpanel"
+          id={`${groupId}-${tab.key}-panel`}
+          aria-labelledby={`${groupId}-${tab.key}-tab`}
+          hidden={tab.key !== active}
+        >
+          {tab.content}
+        </div>
+      ))}
     </div>
   );
 }
@@ -519,13 +577,21 @@ export function Layout() {
   const location = useLocation();
   const navigate = useNavigate();
   const { locale } = useLocale();
-  const { state, approveLiveIntent, rejectLiveIntent } = useTradingSystem();
+  const {
+    state,
+    approveLiveIntent,
+    rejectLiveIntent,
+    liveIntentApprovalError,
+    liveIntentApprovalBusyId,
+    hasPermission,
+  } = useTradingSystem();
   const [collapsed, setCollapsed] = useState(() => {
     const stored = window.localStorage.getItem('quantpilot-sidebar-collapsed');
     if (stored !== null) return stored === 'true';
     return window.innerWidth < 720;
   });
   const [cmdOpen, setCmdOpen] = useState(false);
+  const commandOpenerRef = useRef<HTMLElement | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
   const handleToggle = () => {
@@ -548,7 +614,10 @@ export function Layout() {
       // Cmd+K: command palette
       if (meta && e.key === 'k') {
         e.preventDefault();
-        setCmdOpen((prev) => !prev);
+        setCmdOpen((prev) => {
+          if (!prev) commandOpenerRef.current = document.activeElement as HTMLElement | null;
+          return !prev;
+        });
         return;
       }
 
@@ -588,10 +657,21 @@ export function Layout() {
     <div className={`${appShell}${collapsed ? ` ${appShellCollapsed}` : ''}`}>
       <Sidebar collapsed={collapsed} onToggle={handleToggle} />
       <main className={mainPanel}>
-        <GlobalToolbar onCommandOpen={() => setCmdOpen(true)} />
+        <GlobalToolbar
+          onCommandOpen={(opener) => {
+            commandOpenerRef.current = opener ?? (document.activeElement as HTMLElement | null);
+            setCmdOpen(true);
+          }}
+        />
         <Outlet />
       </main>
-      {cmdOpen && <CommandPalette locale={locale} onClose={() => setCmdOpen(false)} />}
+      {cmdOpen && (
+        <CommandPalette
+          locale={locale}
+          opener={commandOpenerRef.current}
+          onClose={() => setCmdOpen(false)}
+        />
+      )}
       <ShortcutHelp open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
       <MobileBottomNav />
       <ApprovalDrawer
@@ -599,6 +679,9 @@ export function Layout() {
         queue={state.approvalQueue}
         onApprove={approveLiveIntent}
         onReject={rejectLiveIntent}
+        approvalError={liveIntentApprovalError}
+        approvalBusyId={liveIntentApprovalBusyId}
+        canReview={hasPermission('execution:approve')}
       />
     </div>
   );

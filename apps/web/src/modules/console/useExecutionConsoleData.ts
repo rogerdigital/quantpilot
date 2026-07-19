@@ -1,21 +1,6 @@
-import type {
-  BrokerAccountSnapshotRecord,
-  ExecutionCandidateHandoffRecord,
-  ExecutionLedgerEntry,
-  ExecutionRuntimeEvent,
-  ExecutionWorkbenchResponse,
-  WorkflowRunRecord,
-} from '@shared-types/trading.ts';
-import { useEffect, useState } from 'react';
-import {
-  fetchExecutionAccountSnapshots,
-  fetchExecutionCandidateHandoffs,
-  fetchExecutionLedger,
-  fetchExecutionRuntime,
-  fetchExecutionWorkbench,
-  fetchOperatorActions,
-  fetchTaskWorkflows,
-} from '../../app/api/controlPlane.ts';
+import type { ExecutionPlanRecord, ExecutionRuntimeEvent } from '@shared-types/trading.ts';
+import { useEffect, useRef, useState } from 'react';
+import { fetchExecutionWorkbench } from '../../app/api/controlPlane.ts';
 
 export type OperatorActionItem = {
   id: string;
@@ -28,132 +13,57 @@ export type OperatorActionItem = {
   createdAt: string;
 };
 
-type ExecutionConsoleDataState = {
-  runtimeEvents: ExecutionRuntimeEvent[];
-  accountSnapshots: BrokerAccountSnapshotRecord[];
-  handoffs: ExecutionCandidateHandoffRecord[];
-  ledgerEntries: ExecutionLedgerEntry[];
-  workbench: ExecutionWorkbenchResponse | null;
-  workflowRuns: WorkflowRunRecord[];
-  operatorActions: OperatorActionItem[];
-  evidence: {
-    strategyVersion?: string;
-    promotionRequestId?: string;
-    riskAssessmentId?: string;
-    brokerAccountId?: string;
-    approvalState?: string;
-    riskStatus?: string;
-    reconciliationStatus?: string;
-  } | null;
-  recoveryPlan: {
-    orderId: string;
-    cases: string[];
-    actions: Array<{ case: string; action: string; detail: string; timestamp: string }>;
-    resolved: boolean;
-    escalated: boolean;
-  } | null;
-  loading: boolean;
-  error: string;
-};
-
 export function useExecutionConsoleData(refreshKey?: string | number) {
-  const [state, setState] = useState<ExecutionConsoleDataState>({
-    runtimeEvents: [],
-    accountSnapshots: [],
-    handoffs: [],
-    ledgerEntries: [],
-    workbench: null,
-    workflowRuns: [],
-    operatorActions: [],
-    evidence: null,
-    recoveryPlan: null,
-    loading: true,
-    error: '',
-  });
+  const [runtimeEvents, setRuntimeEvents] = useState<ExecutionRuntimeEvent[]>([]);
+  const [plans, setPlans] = useState<ExecutionPlanRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState('');
+  const [retryKey, setRetryKey] = useState(0);
+  const hasLoadedRef = useRef(false);
 
   useEffect(() => {
     let active = true;
-    setState((current) => ({
-      ...current,
-      loading: true,
-      error: '',
-    }));
-
-    Promise.all([
-      fetchExecutionRuntime(),
-      fetchExecutionAccountSnapshots(),
-      fetchExecutionCandidateHandoffs(),
-      fetchExecutionLedger(),
-      fetchExecutionWorkbench(),
-      fetchTaskWorkflows(),
-      fetchOperatorActions(),
-    ])
-      .then(
-        ([
-          runtimeResponse,
-          snapshotResponse,
-          handoffResponse,
-          ledgerResponse,
-          workbenchResponse,
-          workflowResponse,
-          actionResponse,
-        ]) => {
-          if (!active) return;
-          const entries = Array.isArray(workbenchResponse?.entries)
-            ? workbenchResponse.entries
-            : Array.isArray(ledgerResponse?.entries)
-              ? ledgerResponse.entries
-              : [];
-          const firstPlan = entries[0]?.plan;
-          setState({
-            runtimeEvents: Array.isArray(runtimeResponse?.events) ? runtimeResponse.events : [],
-            accountSnapshots: Array.isArray(snapshotResponse?.snapshots)
-              ? snapshotResponse.snapshots
-              : [],
-            handoffs: Array.isArray(handoffResponse?.handoffs) ? handoffResponse.handoffs : [],
-            ledgerEntries: entries,
-            workbench: workbenchResponse?.ok ? workbenchResponse : null,
-            workflowRuns: Array.isArray(workflowResponse?.workflows)
-              ? workflowResponse.workflows
-              : [],
-            operatorActions: Array.isArray(actionResponse?.actions) ? actionResponse.actions : [],
-            evidence: firstPlan
-              ? {
-                  strategyVersion: firstPlan.strategyVersion,
-                  promotionRequestId: firstPlan.promotionRequestId,
-                  riskAssessmentId: firstPlan.riskAssessmentId,
-                  brokerAccountId: firstPlan.brokerAccountId,
-                  approvalState: firstPlan.approvalState,
-                  riskStatus: firstPlan.riskStatus,
-                }
-              : null,
-            recoveryPlan: workbenchResponse?.recoveryPlan ?? null,
-            loading: false,
-            error: '',
-          });
-        }
-      )
-      .catch((error) => {
+    setLoading(!hasLoadedRef.current);
+    setRefreshing(hasLoadedRef.current);
+    setError('');
+    fetchExecutionWorkbench()
+      .then((workbenchResponse) => {
         if (!active) return;
-        setState({
-          runtimeEvents: [],
-          accountSnapshots: [],
-          handoffs: [],
-          ledgerEntries: [],
-          workbench: null,
-          workflowRuns: [],
-          operatorActions: [],
-          evidence: null,
-          recoveryPlan: null,
-          loading: false,
-          error: error instanceof Error ? error.message : 'unknown error',
-        });
+        setRuntimeEvents(
+          Array.isArray(workbenchResponse.runtimeEvents) ? workbenchResponse.runtimeEvents : []
+        );
+        setPlans(Array.isArray(workbenchResponse.plans) ? workbenchResponse.plans : []);
+        hasLoadedRef.current = true;
+      })
+      .catch((nextError) => {
+        if (!active) return;
+        if (!hasLoadedRef.current) {
+          setRuntimeEvents([]);
+          setPlans([]);
+        }
+        setError(nextError instanceof Error ? nextError.message : 'unknown error');
+      })
+      .finally(() => {
+        if (active) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       });
-
     return () => {
       active = false;
     };
-  }, [refreshKey]);
+  }, [refreshKey, retryKey]);
 
-  return state;
+  return {
+    runtimeEvents,
+    plans,
+    loading,
+    refreshing,
+    error,
+    retry: () => {
+      setRefreshing(true);
+      setRetryKey((current) => current + 1);
+    },
+  };
 }

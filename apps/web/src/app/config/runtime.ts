@@ -18,6 +18,5 @@ export const runtimeConfig: RuntimeConfig = {
   marketDataHttpUrl: import.meta.env.VITE_MARKET_DATA_HTTP_URL || '',
   brokerProvider: (import.meta.env.VITE_BROKER_PROVIDER ||
     'simulated') as RuntimeConfig['brokerProvider'],
-  brokerHttpUrl: import.meta.env.VITE_BROKER_HTTP_URL || '',
   alpacaProxyBase: import.meta.env.VITE_ALPACA_PROXY_BASE || `${API_PREFIX}/alpaca`,
 };

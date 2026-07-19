@@ -1,5 +1,6 @@
 import { Button } from '@quantpilot/ui';
 import { type ReactNode, useCallback, useState } from 'react';
+import { CheckIcon, CircleIcon, InfoIcon, SearchIcon, WarningIcon } from '../common/AppIcons.tsx';
 import {
   body,
   btnSkip,
@@ -52,22 +53,26 @@ function markComplete() {
 }
 
 const FEATURES_ZH = [
-  { icon: '📊', title: '策略回测', desc: '在历史数据上验证你的量化策略' },
-  { icon: '⚡', title: '纸面执行', desc: '把策略信号转成可控执行计划' },
-  { icon: '🛡️', title: '风控系统', desc: '用基础风控参数保护纸面执行流程' },
+  { icon: <SearchIcon />, title: '策略研究', desc: '查看策略目录、指标和当前研究上下文' },
+  { icon: <CircleIcon />, title: '历史回测', desc: '用核心引擎验证策略的历史表现' },
+  { icon: <CheckIcon />, title: '执行复核', desc: '在执行台审批计划并查看订单与持仓' },
 ];
 
 const FEATURES_EN = [
   {
-    icon: '📊',
-    title: 'Strategy Backtesting',
-    desc: 'Validate your strategies against historical data',
+    icon: <SearchIcon />,
+    title: 'Strategy Research',
+    desc: 'Review the strategy catalog, metrics, and current research context',
   },
-  { icon: '⚡', title: 'Paper Execution', desc: 'Turn strategy signals into controlled plans' },
   {
-    icon: '🛡️',
-    title: 'Risk Management',
-    desc: 'Use basic risk parameters to protect the paper execution flow',
+    icon: <CircleIcon />,
+    title: 'Historical Backtests',
+    desc: 'Validate strategy performance with the core engine',
+  },
+  {
+    icon: <CheckIcon />,
+    title: 'Execution Review',
+    desc: 'Approve plans and inspect orders and positions in the execution console',
   },
 ];
 
@@ -80,8 +85,8 @@ export function OnboardingWizard({ locale = 'en', onComplete }: OnboardingWizard
       title: locale === 'zh' ? '欢迎使用 QuantPilot' : 'Welcome to QuantPilot',
       subtitle:
         locale === 'zh'
-          ? 'AI 原生量化交易平台，让策略研究、回测和执行变得简单高效。'
-          : 'The AI-native quantitative trading platform that simplifies strategy research, backtesting, and execution.',
+          ? '本地优先的量化研究与执行控制台。'
+          : 'A local-first quantitative research and execution console.',
       content: (
         <div className={featureList}>
           {(locale === 'zh' ? FEATURES_ZH : FEATURES_EN).map((f) => (
@@ -97,33 +102,37 @@ export function OnboardingWizard({ locale = 'en', onComplete }: OnboardingWizard
       ),
     },
     {
-      id: 'broker',
-      title: locale === 'zh' ? '连接券商' : 'Connect Broker',
+      id: 'integrations',
+      title: locale === 'zh' ? '检查接入状态' : 'Review Integrations',
       subtitle:
         locale === 'zh'
-          ? '在设置页面配置你的券商 API 密钥，连接实盘或模拟账户。'
-          : 'Configure your broker API keys in Settings to connect live or paper accounts.',
+          ? '设置页显示本地运行时报告的行情与 Broker 状态。'
+          : 'Settings shows market-data and broker state reported by the local runtime.',
       content: (
         <div className={featureList}>
           <div className={featureItem}>
-            <div className={featureIcon}>🔑</div>
+            <div className={featureIcon}>
+              <InfoIcon />
+            </div>
             <div className={featureText}>
-              <div className={featureTitle}>{locale === 'zh' ? 'API 密钥' : 'API Keys'}</div>
+              <div className={featureTitle}>{locale === 'zh' ? '行情状态' : 'Market Data'}</div>
               <div className={featureDesc}>
                 {locale === 'zh'
-                  ? '在 设置 → 券商连接 中添加你的 API Key 和 Secret'
-                  : 'Add your API Key and Secret in Settings → Broker Connection'}
+                  ? '确认最近成功周期中的行情提供方和同步时间'
+                  : 'Confirm the provider and sync time from the latest successful cycle'}
               </div>
             </div>
           </div>
           <div className={featureItem}>
-            <div className={featureIcon}>📋</div>
+            <div className={featureIcon}>
+              <CircleIcon />
+            </div>
             <div className={featureText}>
-              <div className={featureTitle}>{locale === 'zh' ? '模拟账户' : 'Paper Account'}</div>
+              <div className={featureTitle}>{locale === 'zh' ? 'Broker 状态' : 'Broker State'}</div>
               <div className={featureDesc}>
                 {locale === 'zh'
-                  ? '默认启用模拟账户，无需真实资金即可体验完整功能'
-                  : 'Paper account is enabled by default — experience full features without real capital'}
+                  ? '只有完整周期成功后才将连接状态视为可信'
+                  : 'Connectivity is trusted only after a complete successful cycle'}
               </div>
             </div>
           </div>
@@ -140,24 +149,30 @@ export function OnboardingWizard({ locale = 'en', onComplete }: OnboardingWizard
       content: (
         <div className={featureList}>
           <div className={featureItem}>
-            <div className={featureIcon}>🛑</div>
+            <div className={featureIcon}>
+              <WarningIcon />
+            </div>
             <div className={featureText}>
-              <div className={featureTitle}>{locale === 'zh' ? '止损规则' : 'Stop-Loss Rules'}</div>
+              <div className={featureTitle}>{locale === 'zh' ? '风险限制' : 'Risk Limits'}</div>
               <div className={featureDesc}>
                 {locale === 'zh'
-                  ? '设置最大回撤和单笔亏损限制'
-                  : 'Set maximum drawdown and per-trade loss limits'}
+                  ? '设置最大持仓、单日亏损和组合回撤限制'
+                  : 'Set position, daily-loss, and portfolio-drawdown limits'}
               </div>
             </div>
           </div>
           <div className={featureItem}>
-            <div className={featureIcon}>📊</div>
+            <div className={featureIcon}>
+              <CheckIcon />
+            </div>
             <div className={featureText}>
-              <div className={featureTitle}>{locale === 'zh' ? '仓位控制' : 'Position Sizing'}</div>
+              <div className={featureTitle}>
+                {locale === 'zh' ? '审批阈值' : 'Approval Threshold'}
+              </div>
               <div className={featureDesc}>
                 {locale === 'zh'
-                  ? '配置最大持仓比例和单标的上限'
-                  : 'Configure max exposure ratios and per-symbol limits'}
+                  ? '配置需要人工审批的执行名义金额阈值'
+                  : 'Configure the execution notional that requires operator approval'}
               </div>
             </div>
           </div>
@@ -174,7 +189,9 @@ export function OnboardingWizard({ locale = 'en', onComplete }: OnboardingWizard
       content: (
         <div className={featureList}>
           <div className={featureItem}>
-            <div className={featureIcon}>🔬</div>
+            <div className={featureIcon}>
+              <SearchIcon />
+            </div>
             <div className={featureText}>
               <div className={featureTitle}>{locale === 'zh' ? '选择策略' : 'Select Strategy'}</div>
               <div className={featureDesc}>
@@ -185,15 +202,17 @@ export function OnboardingWizard({ locale = 'en', onComplete }: OnboardingWizard
             </div>
           </div>
           <div className={featureItem}>
-            <div className={featureIcon}>📅</div>
+            <div className={featureIcon}>
+              <CircleIcon />
+            </div>
             <div className={featureText}>
               <div className={featureTitle}>
                 {locale === 'zh' ? '设置时间区间' : 'Set Date Range'}
               </div>
               <div className={featureDesc}>
                 {locale === 'zh'
-                  ? '建议使用 1-3 年的历史数据进行回测'
-                  : 'Recommended: 1-3 years of historical data for backtesting'}
+                  ? '从 30 天、90 天或 1 年预设窗口开始回测'
+                  : 'Start with a 30-day, 90-day, or 1-year backtest window'}
               </div>
             </div>
           </div>

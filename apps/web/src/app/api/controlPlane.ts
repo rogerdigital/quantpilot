@@ -1,7 +1,5 @@
 import type {
   BrokerAccountSnapshotRecord,
-  ControlPlaneResolution,
-  CycleRunPayload,
   ExecutionBulkActionResponse,
   ExecutionCandidateHandoffSnapshot,
   ExecutionLedgerEntry,
@@ -22,20 +20,10 @@ import type {
   OperationsWorkbenchResponse,
   OperatorSession,
   RiskEventDetailResponse,
-  RiskPolicyActionResponse,
+  RiskParameters,
   RiskWorkbenchResponse,
+  RuntimeHealthSnapshot,
   SchedulerWorkbenchResponse,
-  StateCycleResult,
-  TradingState,
-  UserAccessUpdateSnapshot,
-  UserAccountProfileSnapshot,
-  UserAccountSnapshot,
-  UserBrokerBindingDeleteSnapshot,
-  UserBrokerBindingRuntimeSnapshot,
-  UserBrokerBindingSaveSnapshot,
-  UserBrokerBindingsSnapshot,
-  UserPreferencesUpdateSnapshot,
-  UserProfileUpdateSnapshot,
   WorkflowRunsSnapshot,
 } from '@shared-types/trading.ts';
 
@@ -49,150 +37,10 @@ export async function fetchOperatorSession(): Promise<OperatorSession> {
   });
 }
 
-export async function fetchUserAccountProfile(): Promise<UserAccountProfileSnapshot> {
-  return fetchJson(`${API_PREFIX}/user-account/profile`, {
+export async function fetchRuntimeHealth(): Promise<RuntimeHealthSnapshot> {
+  return fetchJson(`${API_PREFIX}/health`, {
     headers: { Accept: 'application/json' },
   });
-}
-
-export async function fetchUserAccount(): Promise<UserAccountSnapshot> {
-  return fetchJson(`${API_PREFIX}/user-account`, {
-    headers: { Accept: 'application/json' },
-  });
-}
-
-export async function updateUserAccountProfile(
-  payload: Record<string, unknown>
-): Promise<UserProfileUpdateSnapshot> {
-  const response = await fetch(`${API_PREFIX}/user-account/profile`, {
-    method: 'POST',
-    headers: jsonHeaders(),
-    body: JSON.stringify(payload),
-  });
-  await assertOk(response);
-  return response.json();
-}
-
-export async function updateUserAccountPreferences(
-  payload: Record<string, unknown>
-): Promise<UserPreferencesUpdateSnapshot> {
-  const response = await fetch(`${API_PREFIX}/user-account/preferences`, {
-    method: 'POST',
-    headers: jsonHeaders(),
-    body: JSON.stringify(payload),
-  });
-  await assertOk(response);
-  return response.json();
-}
-
-export async function updateUserAccountAccess(
-  payload: Record<string, unknown>
-): Promise<UserAccessUpdateSnapshot> {
-  const response = await fetch(`${API_PREFIX}/user-account/access`, {
-    method: 'POST',
-    headers: jsonHeaders(),
-    body: JSON.stringify(payload),
-  });
-  await assertOk(response);
-  return response.json();
-}
-
-export async function fetchBrokerBindings(): Promise<UserBrokerBindingsSnapshot> {
-  const response = await fetch(`${API_PREFIX}/user-account/broker-bindings`, {
-    headers: { Accept: 'application/json' },
-  });
-  await assertOk(response);
-  return response.json();
-}
-
-export async function saveBrokerBinding(
-  payload: Record<string, unknown>
-): Promise<UserBrokerBindingSaveSnapshot> {
-  const response = await fetch(`${API_PREFIX}/user-account/broker-bindings`, {
-    method: 'POST',
-    headers: jsonHeaders(),
-    body: JSON.stringify(payload),
-  });
-  await assertOk(response);
-  return response.json();
-}
-
-export async function setDefaultBrokerBinding(
-  bindingId: string
-): Promise<UserBrokerBindingSaveSnapshot> {
-  const response = await fetch(`${API_PREFIX}/user-account/broker-bindings/${bindingId}/default`, {
-    method: 'POST',
-    headers: jsonHeaders(),
-    body: JSON.stringify({}),
-  });
-  await assertOk(response);
-  return response.json();
-}
-
-export async function deleteBrokerBinding(
-  bindingId: string
-): Promise<UserBrokerBindingDeleteSnapshot> {
-  const response = await fetch(`${API_PREFIX}/user-account/broker-bindings/${bindingId}`, {
-    method: 'DELETE',
-    headers: { Accept: 'application/json' },
-  });
-  await assertOk(response);
-  return response.json();
-}
-
-export async function fetchBrokerBindingRuntime(): Promise<UserBrokerBindingRuntimeSnapshot> {
-  const response = await fetch(`${API_PREFIX}/user-account/broker-bindings/runtime`, {
-    headers: { Accept: 'application/json' },
-  });
-  await assertOk(response);
-  return response.json();
-}
-
-export async function syncBrokerBindingRuntime(): Promise<UserBrokerBindingRuntimeSnapshot> {
-  const response = await fetch(`${API_PREFIX}/user-account/broker-bindings/sync`, {
-    method: 'POST',
-    headers: jsonHeaders(),
-    body: JSON.stringify({}),
-  });
-  await assertOk(response);
-  return response.json();
-}
-
-function buildCyclePayload(state: TradingState): CycleRunPayload {
-  return {
-    cycle: state.cycle,
-    mode: state.mode,
-    riskLevel: state.riskLevel,
-    decisionSummary: state.decisionSummary,
-    marketClock: state.marketClock,
-    pendingApprovals: state.approvalQueue.length,
-    liveIntentCount: state.pendingLiveIntents.length,
-    brokerConnected: state.integrationStatus.broker.connected,
-    marketConnected: state.integrationStatus.marketData.connected,
-    liveTradeEnabled: state.toggles.liveTrade,
-    pendingLiveIntents: state.pendingLiveIntents,
-  };
-}
-
-export async function runCycle(state: TradingState): Promise<ControlPlaneResolution> {
-  const payload = buildCyclePayload(state);
-  return {
-    ok: true,
-    cycle: {
-      id: `local-cycle-${Date.now()}`,
-      cycle: payload.cycle,
-      mode: payload.mode,
-      riskLevel: payload.riskLevel,
-      createdAt: new Date().toISOString(),
-    },
-    controlPlane: state.controlPlane,
-    notifications: [],
-    brokerHealth: state.integrationStatus.broker,
-  } as unknown as ControlPlaneResolution;
-}
-
-export async function runStateCycle(state: TradingState): Promise<StateCycleResult> {
-  return { ok: true, state } as unknown as StateCycleResult;
 }
 
 export async function reportOperatorAction(payload: {
@@ -331,34 +179,11 @@ export async function fetchRiskWorkbench(
   });
 }
 
-export async function runRiskPolicyAction(payload: {
-  actionKey: string;
-  actor?: string;
-  hours?: number | null;
-  limit?: number;
-}): Promise<RiskPolicyActionResponse> {
-  const response = await fetch(`${API_PREFIX}/risk/actions`, {
-    method: 'POST',
-    headers: jsonHeaders(),
-    body: JSON.stringify(payload),
-  });
-  await assertOk(response);
-  return response.json();
-}
-
 export async function fetchRiskEventDetail(eventId: string): Promise<RiskEventDetailResponse> {
   return fetchJson(`${API_PREFIX}/risk/events/${eventId}`, {
     headers: { Accept: 'application/json' },
   });
 }
-
-export type RiskParameters = {
-  maxPositionWeight: number;
-  maxDrawdownPct: number;
-  dailyLossStopPct: number;
-  sharpeFloor: number;
-  liveOrderRequiresApproval: boolean;
-};
 
 export async function fetchRiskParameters(): Promise<{ ok: boolean; parameters: RiskParameters }> {
   return fetchJson(`${API_PREFIX}/risk/parameters`, {
@@ -546,6 +371,7 @@ export async function approveExecutionPlan(
   planId: string,
   payload: {
     actor?: string;
+    reason?: string;
   } = {}
 ) {
   const response = await fetch(`${API_PREFIX}/execution/plans/${planId}/approve`, {

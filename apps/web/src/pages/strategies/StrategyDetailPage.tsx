@@ -56,7 +56,7 @@ export function StrategyDetailPage() {
   const { data, loading, error } = useStrategyDetail(id ?? '');
 
   const strategy = data?.strategy;
-  const latestResult = data?.latestResult;
+  const latestResult = data?.recentResults?.[0];
   const recentRuns = data?.recentRuns ?? [];
 
   if (loading) {

@@ -48,6 +48,70 @@ test('core health endpoint is available', async () => {
 
   assert.equal(response.statusCode, 200);
   assert.equal(response.json.ok, true);
+  assert.equal(response.json.liveTradingEnabled, false);
+  assert.equal(typeof response.json.liveTradingDisabledReason, 'string');
+  assert.ok(response.json.liveTradingDisabledReason.length > 0);
+});
+
+test('health reports the concrete live-trading prerequisite that is not satisfied', async () => {
+  const base = {
+    brokerAdapter: 'alpaca',
+    alpacaUsePaper: false,
+    alpacaKeyId: 'test-key',
+    alpacaSecretKey: 'test-secret',
+    liveTradingAck: 'I_UNDERSTAND_LIVE_TRADING_RISK',
+  };
+  const cases = [
+    {
+      overrides: { ...base, tradingMode: 'simulated' },
+      reason: 'Server trading mode is simulated; live mode is required.',
+    },
+    {
+      overrides: { ...base, tradingMode: 'live', alpacaUsePaper: true },
+      reason: 'The Alpaca paper endpoint cannot execute live-account orders.',
+    },
+    {
+      overrides: { ...base, tradingMode: 'live', alpacaKeyId: '' },
+      reason: 'Alpaca live credentials are not configured on the server.',
+    },
+    {
+      overrides: { ...base, tradingMode: 'live', liveTradingAck: '' },
+      reason: 'Live trading risk acknowledgement is not enabled on the server.',
+    },
+    {
+      overrides: {
+        tradingMode: 'live',
+        brokerAdapter: 'custom-http',
+        brokerUpstreamUrl: '',
+        liveTradingAck: 'I_UNDERSTAND_LIVE_TRADING_RISK',
+      },
+      reason: 'The custom broker upstream URL is not configured on the server.',
+    },
+  ];
+
+  for (const { overrides, reason } of cases) {
+    const response = await invokeGatewayRoute(createGatewayHandler(overrides), {
+      path: '/api/v1/health',
+    });
+    assert.equal(response.json.liveTradingEnabled, false);
+    assert.equal(response.json.liveTradingDisabledReason, reason);
+  }
+
+  for (const overrides of [
+    { ...base, tradingMode: 'live' },
+    {
+      tradingMode: 'live',
+      brokerAdapter: 'custom-http',
+      brokerUpstreamUrl: 'https://broker.example.test',
+      liveTradingAck: 'I_UNDERSTAND_LIVE_TRADING_RISK',
+    },
+  ]) {
+    const response = await invokeGatewayRoute(createGatewayHandler(overrides), {
+      path: '/api/v1/health',
+    });
+    assert.equal(response.json.liveTradingEnabled, true);
+    assert.equal(response.json.liveTradingDisabledReason, '');
+  }
 });
 
 test('core session endpoint is available', async () => {
@@ -84,9 +148,18 @@ test('risk workbench returns current response shape', async () => {
 
   assert.equal(response.statusCode, 200);
   assert.equal(response.json.ok, true);
-  assert.equal(response.json.posture.status, 'healthy');
-  assert.equal(response.json.recent.brokerSnapshot.positions.length, 0);
-  assert.equal(response.json.reviewQueue.executionPlans[0].id, 'plan-momentum-core');
+  assert.equal(response.json.posture.status, 'unknown');
+  assert.equal(response.json.summary.approvalRequired, 0);
+  assert.deepEqual(response.json.parameters, {
+    maxPositionWeightPct: 20,
+    maxDailyLossPct: 3,
+    maxDrawdownPct: 10,
+    requireApprovalAboveNotional: 25000,
+  });
+  assert.equal(response.json.killSwitch.active, false);
+  assert.deepEqual(response.json.events, []);
+  assert.equal('reviewQueue' in response.json, false);
+  assert.equal('linkage' in response.json, false);
 });
 
 test('removed non-core endpoints return 404', async () => {
@@ -98,6 +171,10 @@ test('removed non-core endpoints return 404', async () => {
     '/api/v1/notification/events',
     '/api/v1/operations/workbench',
     '/api/v1/marketplace/strategies',
+    '/api/v1/risk/policies',
+    '/api/v1/risk/actions',
+    '/api/v1/risk/assess/promotion',
+    '/api/v1/risk/assess/execution',
   ]) {
     const response = await invokeGatewayRoute(handler, { path });
     assert.equal(response.statusCode, 404, `${path} should be removed`);

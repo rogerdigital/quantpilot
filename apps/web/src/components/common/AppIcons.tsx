@@ -121,3 +121,11 @@ export function CircleIcon(props: IconProps) {
     </IconBase>
   );
 }
+
+export function SpinnerIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M21 12a9 9 0 1 1-5.3-8.2" />
+    </IconBase>
+  );
+}

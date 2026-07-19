@@ -43,6 +43,28 @@ export interface GatewayConfig {
   brokerUpstreamAuthScheme: string;
 }
 
+export function getLiveTradingDisabledReason(config: GatewayConfig) {
+  if (config.liveTradingEnabled) return '';
+  if (config.tradingMode !== 'live') {
+    return `Server trading mode is ${config.tradingMode}; live mode is required.`;
+  }
+  if (config.brokerAdapter === 'alpaca') {
+    if (config.alpacaUsePaper) {
+      return 'The Alpaca paper endpoint cannot execute live-account orders.';
+    }
+    if (!config.alpacaKeyId || !config.alpacaSecretKey) {
+      return 'Alpaca live credentials are not configured on the server.';
+    }
+  } else if (config.brokerAdapter === 'custom-http') {
+    if (!config.brokerUpstreamUrl) {
+      return 'The custom broker upstream URL is not configured on the server.';
+    }
+  } else {
+    return `The ${config.brokerAdapter} broker adapter does not support live-account execution.`;
+  }
+  return 'Live trading risk acknowledgement is not enabled on the server.';
+}
+
 export function createGatewayConfig(overrides: Record<string, unknown> = {}): GatewayConfig {
   const gatewayPort = Number(overrides.gatewayPort || process.env.GATEWAY_PORT || 8787);
   const alpacaKeyId = (overrides.alpacaKeyId ?? process.env.ALPACA_KEY_ID ?? '') as string;
@@ -56,7 +78,7 @@ export function createGatewayConfig(overrides: Record<string, unknown> = {}): Ga
     'iex') as string;
   const brokerAdapter = (overrides.brokerAdapter ??
     process.env.BROKER_ADAPTER ??
-    'alpaca') as string;
+    'simulated') as string;
   const brokerUpstreamUrl = (
     (overrides.brokerUpstreamUrl ?? process.env.BROKER_UPSTREAM_URL ?? '') as string
   ).replace(/\/$/, '');
@@ -65,10 +87,12 @@ export function createGatewayConfig(overrides: Record<string, unknown> = {}): Ga
   )
     ? String(overrides.tradingMode ?? process.env.QUANTPILOT_TRADING_MODE)
     : 'simulated';
+  const brokerSupportsLive =
+    (brokerAdapter === 'alpaca' && !alpacaUsePaper && Boolean(alpacaKeyId && alpacaSecretKey)) ||
+    (brokerAdapter === 'custom-http' && Boolean(brokerUpstreamUrl));
   const liveTradingEnabled =
     tradingMode === 'live' &&
-    !alpacaUsePaper &&
-    Boolean(alpacaKeyId && alpacaSecretKey) &&
+    brokerSupportsLive &&
     (overrides.liveTradingAck ?? process.env.QUANTPILOT_LIVE_TRADING_ACK) ===
       'I_UNDERSTAND_LIVE_TRADING_RISK';
   return {

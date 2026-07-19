@@ -18,6 +18,10 @@ const consoleI18nPath = fileURLToPath(
   new URL('../../modules/console/console.i18n.tsx', import.meta.url)
 );
 const consoleI18n = readFileSync(consoleI18nPath, 'utf8');
+const consoleChromeStylesPath = fileURLToPath(
+  new URL('../../components/layout/ConsoleChrome.css.ts', import.meta.url)
+);
+const consoleChromeStyles = readFileSync(consoleChromeStylesPath, 'utf8');
 
 describe('command-deck theme stylesheet', () => {
   it('includes the core theme tokens and animation hook', () => {
@@ -33,15 +37,21 @@ describe('command-deck theme stylesheet', () => {
     expect(theme).toContain('--on-buy');
     expect(theme).toContain('--shadow-modal');
     expect(theme).toContain('--text-shadow-subtle');
+    expect(theme).toContain('--focus-ring');
     expect(theme).toContain('--font-display');
     expect(animations).toContain('panelEnter');
   });
 
-  it('includes the upgraded shell framing selectors', () => {
-    expect(layout).toContain('.app-shell');
-    expect(layout).toContain('.sidebar');
+  it('keeps shell framing in the scoped console stylesheet', () => {
+    expect(consoleChromeStyles).toContain('shellBreakpoints');
+    expect(consoleChromeStyles).toContain("compact: 'screen and (max-width: 1024px)'");
+    expect(consoleChromeStyles).toContain('export const appShell');
+    expect(consoleChromeStyles).toContain('export const sidebar');
+    expect(consoleChromeStyles).toContain('export const mainPanel');
+    expect(layout).not.toContain("globalStyle('.app-shell'");
+    expect(layout).not.toContain("globalStyle('.sidebar'");
+    expect(layout).not.toContain("globalStyle('.main-panel'");
     expect(layout).toContain('.toolbar-pill');
-    expect(layout).toContain('.main-panel');
     expect(layout).toContain('.topbar');
   });
 
@@ -58,6 +68,10 @@ describe('command-deck theme stylesheet', () => {
     expect(panels).toContain('.overview-kpi-card');
     expect(panels).toContain('.overview-blotter-grid');
     expect(panels).toContain('.hero-card-primary');
+    const twoUpRuleStart = panels.indexOf("globalStyle('.hero-grid.two-up'");
+    const twoUpRule = panels.slice(twoUpRuleStart, twoUpRuleStart + 260);
+    expect(twoUpRule).toContain("'(max-width: 1180px)'");
+    expect(twoUpRule).toContain("gridTemplateColumns: '1fr'");
   });
 
   it('keeps route harmonization selectors wired into the priority console pages', () => {

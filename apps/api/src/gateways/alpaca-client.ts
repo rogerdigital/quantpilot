@@ -1,14 +1,24 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { GatewayConfig } from './alpaca-config.js';
 
+export function applyCors(req: IncomingMessage, res: ServerResponse) {
+  const allowedOrigins = (process.env.CORS_ORIGINS || 'http://localhost:8080')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean);
+  const origin = req.headers.origin;
+  if (origin && allowedOrigins.includes(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+  }
+  res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Request-Id');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+}
+
 export function writeJson(res: ServerResponse, statusCode: number, payload: unknown) {
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
-    'Access-Control-Allow-Origin':
-      process.env.CORS_ORIGINS?.split(',')[0]?.trim() || 'http://localhost:8080',
-    'Access-Control-Allow-Headers': 'Content-Type',
-    'Access-Control-Allow-Methods': 'GET,POST,DELETE,OPTIONS',
   });
   res.end(JSON.stringify(payload));
 }
@@ -245,6 +255,31 @@ function normalizeRejectedOrder(order: Record<string, unknown>, reason: string) 
   };
 }
 
+function isValidClientOrderId(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-Za-z0-9_-]{1,48}$/.test(value);
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function isValidAlpacaOrder(value: unknown, expectedClientOrderId: string): value is AlpacaOrder {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const order = value as Record<string, unknown>;
+  return (
+    isNonEmptyString(order.id) &&
+    isNonEmptyString(order.client_order_id) &&
+    order.client_order_id === expectedClientOrderId &&
+    isNonEmptyString(order.symbol) &&
+    typeof order.side === 'string' &&
+    ['buy', 'sell'].includes(order.side.toLowerCase()) &&
+    typeof order.qty === 'string' &&
+    Number.isFinite(Number(order.qty)) &&
+    Number(order.qty) > 0 &&
+    isNonEmptyString(order.status)
+  );
+}
+
 function normalizeAlpacaPosition(position: {
   symbol: string;
   qty: string;
@@ -393,33 +428,63 @@ export async function handleSubmitOrders(
   const orders = Array.isArray(body?.orders) ? body.orders : [];
   const results: unknown[] = [];
   const rejectedOrders: unknown[] = [];
-  for (const [index, order] of orders.entries()) {
+  let upstreamRejectionCount = 0;
+  for (const order of orders) {
     const o = order as Record<string, unknown>;
-    const response = await fetch(`${config.alpacaTradingBase}/v2/orders`, {
-      method: 'POST',
-      headers: alpacaHeaders(config, true),
-      body: JSON.stringify({
-        symbol: o.symbol,
-        qty: String(o.qty),
-        side: String(o.side || '').toLowerCase(),
-        type: 'market',
-        time_in_force: 'day',
-        client_order_id:
-          o.clientOrderId || `qs-${o.account || 'live'}-${o.symbol}-${Date.now()}-${index}`,
-      }),
-    });
-    if (!response.ok) {
+    if (!isValidClientOrderId(o.clientOrderId)) {
+      rejectedOrders.push(normalizeRejectedOrder(o, 'invalid client order id'));
+      continue;
+    }
+    const clientOrderId = o.clientOrderId;
+    const rejectedOrder = { ...o, clientOrderId };
+    let response: Response;
+    try {
+      response = await fetch(`${config.alpacaTradingBase}/v2/orders`, {
+        method: 'POST',
+        headers: alpacaHeaders(config, true),
+        body: JSON.stringify({
+          symbol: o.symbol,
+          qty: String(o.qty),
+          side: String(o.side || '').toLowerCase(),
+          type: 'market',
+          time_in_force: 'day',
+          client_order_id: clientOrderId,
+        }),
+      });
+    } catch {
+      upstreamRejectionCount += 1;
       rejectedOrders.push(
-        normalizeRejectedOrder(o, `alpaca submit error: HTTP ${response.status}`)
+        normalizeRejectedOrder(rejectedOrder, 'alpaca submit error: upstream unavailable')
       );
       continue;
     }
-    results.push(normalizeAlpacaOrder((await response.json()) as AlpacaOrder));
+    if (!response.ok) {
+      upstreamRejectionCount += 1;
+      rejectedOrders.push(
+        normalizeRejectedOrder(rejectedOrder, `alpaca submit error: HTTP ${response.status}`)
+      );
+      continue;
+    }
+    const payload = await response.json().catch(() => null);
+    if (!isValidAlpacaOrder(payload, clientOrderId)) {
+      upstreamRejectionCount += 1;
+      rejectedOrders.push(normalizeRejectedOrder(rejectedOrder, 'invalid upstream response'));
+      continue;
+    }
+    results.push(normalizeAlpacaOrder(payload));
   }
   const message = rejectedOrders.length
     ? `gateway submitted ${results.length} orders, rejected ${rejectedOrders.length}`
     : `gateway submitted ${results.length} orders`;
-  writeJson(res, 200, { message, orders: results, rejectedOrders });
+  const statusCode =
+    rejectedOrders.length === 0
+      ? 200
+      : results.length > 0
+        ? 207
+        : upstreamRejectionCount > 0
+          ? 502
+          : 400;
+  writeJson(res, statusCode, { message, orders: results, rejectedOrders });
 }
 
 export async function handleBrokerState(config: GatewayConfig, res: ServerResponse) {
@@ -567,19 +632,47 @@ export async function handleUnifiedBrokerSubmit(
   req: IncomingMessage,
   res: ServerResponse
 ) {
-  if (config.brokerAdapter === 'custom-http') {
-    await handleCustomBrokerSubmit(config, req, res);
-    return;
+  switch (config.brokerAdapter) {
+    case 'custom-http':
+      await handleCustomBrokerSubmit(config, req, res);
+      return;
+    case 'alpaca':
+      await handleSubmitOrders(config, req, res);
+      return;
+    case 'simulated':
+      writeJson(res, 409, {
+        code: 'SIMULATED_BROKER_LOCAL_ONLY',
+        message: 'The simulated broker is local-only and cannot be mutated over HTTP.',
+      });
+      return;
+    default:
+      writeJson(res, 400, {
+        code: 'UNSUPPORTED_BROKER_ADAPTER',
+        message: `Unsupported broker adapter: ${config.brokerAdapter}`,
+      });
   }
-  await handleSubmitOrders(config, req, res);
 }
 
 export async function handleUnifiedBrokerState(config: GatewayConfig, res: ServerResponse) {
-  if (config.brokerAdapter === 'custom-http') {
-    await handleCustomBrokerState(config, res);
-    return;
+  switch (config.brokerAdapter) {
+    case 'custom-http':
+      await handleCustomBrokerState(config, res);
+      return;
+    case 'alpaca':
+      await handleBrokerState(config, res);
+      return;
+    case 'simulated':
+      writeJson(res, 409, {
+        code: 'SIMULATED_BROKER_LOCAL_ONLY',
+        message: 'The simulated broker state is available only in the local runtime.',
+      });
+      return;
+    default:
+      writeJson(res, 400, {
+        code: 'UNSUPPORTED_BROKER_ADAPTER',
+        message: `Unsupported broker adapter: ${config.brokerAdapter}`,
+      });
   }
-  await handleBrokerState(config, res);
 }
 
 export async function handleUnifiedBrokerCancel(
@@ -587,9 +680,23 @@ export async function handleUnifiedBrokerCancel(
   orderId: string,
   res: ServerResponse
 ) {
-  if (config.brokerAdapter === 'custom-http') {
-    await handleCustomBrokerCancel(config, orderId, res);
-    return;
+  switch (config.brokerAdapter) {
+    case 'custom-http':
+      await handleCustomBrokerCancel(config, orderId, res);
+      return;
+    case 'alpaca':
+      await handleCancelOrder(config, orderId, res);
+      return;
+    case 'simulated':
+      writeJson(res, 409, {
+        code: 'SIMULATED_BROKER_LOCAL_ONLY',
+        message: 'The simulated broker is local-only and cannot be mutated over HTTP.',
+      });
+      return;
+    default:
+      writeJson(res, 400, {
+        code: 'UNSUPPORTED_BROKER_ADAPTER',
+        message: `Unsupported broker adapter: ${config.brokerAdapter}`,
+      });
   }
-  await handleCancelOrder(config, orderId, res);
 }

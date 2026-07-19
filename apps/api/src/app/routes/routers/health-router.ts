@@ -1,4 +1,8 @@
 import {
+  type GatewayConfig,
+  getLiveTradingDisabledReason,
+} from '../../../gateways/alpaca-config.js';
+import {
   describeArchitecture,
   listArchitectureLayers,
   listModules,
@@ -6,8 +10,9 @@ import {
 import type { GatewayRouteContext } from '../types.js';
 
 export function handleHealthRoutes({ req, reqUrl, res, config, writeJson }: GatewayRouteContext) {
-  const cfg = config as Record<string, any>;
+  const cfg = config as GatewayConfig;
   if (req.method === 'GET' && reqUrl.pathname === '/api/health') {
+    const liveTradingEnabled = Boolean(cfg.liveTradingEnabled);
     writeJson(res, 200, {
       ok: true,
       architectureLayers: listArchitectureLayers().length,
@@ -18,7 +23,8 @@ export function handleHealthRoutes({ req, reqUrl, res, config, writeJson }: Gate
         cfg.brokerAdapter === 'custom-http'
           ? Boolean(cfg.brokerUpstreamUrl)
           : Boolean(cfg.alpacaKeyId && cfg.alpacaSecretKey),
-      liveTradingEnabled: Boolean(cfg.liveTradingEnabled),
+      liveTradingEnabled,
+      liveTradingDisabledReason: getLiveTradingDisabledReason(cfg),
       alpacaConfigured: Boolean(cfg.alpacaKeyId && cfg.alpacaSecretKey),
       alpacaUsePaper: cfg.alpacaUsePaper,
       alpacaDataFeed: cfg.alpacaDataFeed,

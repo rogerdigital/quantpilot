@@ -1,9 +1,9 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import BacktestPage from './backtest/BacktestPage.tsx';
+import BacktestPage, { orderRunsForStrategy } from './backtest/BacktestPage.tsx';
 import { ExecutionPage } from './console/routes/ExecutionPage.tsx';
-import StrategiesPage from './strategies/StrategiesPage.tsx';
+import StrategiesPage, { parseStrategyForm } from './strategies/StrategiesPage.tsx';
 
 const mockUseResearchWorkspaceData = vi.fn();
 const mockUseStrategyDetail = vi.fn();
@@ -37,6 +37,10 @@ vi.mock('../store/trading-system/TradingSystemProvider.tsx', () => ({
       ],
       activityLog: [{ id: 'activity-1', title: 'Synced' }],
       approvalQueue: [],
+      accounts: {
+        paper: { orders: [], holdings: {} },
+        live: { orders: [], holdings: {} },
+      },
     },
     session: {
       user: {
@@ -45,9 +49,12 @@ vi.mock('../store/trading-system/TradingSystemProvider.tsx', () => ({
       },
     },
     hasPermission: (permission: string) =>
-      permission === 'strategy:write' || permission === 'risk:review',
+      permission === 'strategy:write' ||
+      permission === 'risk:review' ||
+      permission === 'execution:approve',
     approveLiveIntent: () => undefined,
     rejectLiveIntent: () => undefined,
+    cancelLiveOrder: () => undefined,
     actionGuardNotice: null,
   }),
 }));
@@ -137,6 +144,9 @@ vi.mock('../components/business/ConsoleTables.tsx', () => ({
   ActivityLog: () => <div>ActivityLog</div>,
   ApprovalQueueTable: () => <div>ApprovalQueueTable</div>,
   OrdersTable: ({ accountKey }: { accountKey: string }) => <div>{accountKey} OrdersTable</div>,
+  PositionsTable: ({ accountKey }: { accountKey: string }) => (
+    <div>{accountKey} PositionsTable</div>
+  ),
 }));
 
 describe('research workspace pages', () => {
@@ -149,7 +159,94 @@ describe('research workspace pages', () => {
     mockUseAuditFeed.mockReset();
   });
 
-  it('renders strategies page with deep-linked strategy and timeline detail', () => {
+  it('rejects empty and out-of-range strategy metrics before save', () => {
+    const valid = {
+      name: 'Momentum',
+      family: 'trend',
+      timeframe: '1D',
+      universe: 'US large cap',
+      status: 'candidate' as const,
+      score: '80',
+      expectedReturnPct: '12.5',
+      maxDrawdownPct: '8',
+      sharpe: '1.4',
+      summary: 'Core momentum strategy.',
+    };
+
+    expect(parseStrategyForm(valid)).not.toBeNull();
+    expect(parseStrategyForm({ ...valid, score: '' })).toBeNull();
+    expect(parseStrategyForm({ ...valid, score: '101' })).toBeNull();
+    expect(parseStrategyForm({ ...valid, expectedReturnPct: '1001' })).toBeNull();
+    expect(parseStrategyForm({ ...valid, maxDrawdownPct: '-1' })).toBeNull();
+    expect(parseStrategyForm({ ...valid, sharpe: '21' })).toBeNull();
+    expect(parseStrategyForm({ ...valid, sharpe: 'not-a-number' })).toBeNull();
+  });
+
+  it('prioritizes runs for the strategy deep link before syncing a default run', () => {
+    const run = (id: string, strategyId: string) => ({
+      id,
+      strategyId,
+      strategyName: strategyId,
+      status: 'completed' as const,
+      windowLabel: '30D',
+      startedAt: new Date().toISOString(),
+      annualizedReturnPct: 10,
+      maxDrawdownPct: 5,
+      sharpe: 1,
+      winRatePct: 50,
+      turnoverPct: 20,
+      summary: 'run',
+    });
+
+    const ordered = orderRunsForStrategy(
+      [run('run-other', 'strategy-other'), run('run-target', 'strategy-target')],
+      'strategy-target'
+    );
+    expect(ordered.map((item) => item.id)).toEqual(['run-target', 'run-other']);
+  });
+
+  it('renders an honest empty strategy state', () => {
+    mockUseResearchWorkspaceData.mockReturnValue({
+      data: { strategies: [], runs: [], results: [] },
+      loading: false,
+      error: '',
+      retry: vi.fn(),
+    });
+
+    const html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/strategies']}>
+        <Routes>
+          <Route path="/strategies" element={<StrategiesPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(html).toContain('No strategies available.');
+    expect(html).not.toContain('Momentum Core');
+  });
+
+  it('renders a retry action without fake data when research loading fails', () => {
+    mockUseResearchWorkspaceData.mockReturnValue({
+      data: null,
+      loading: false,
+      error: 'catalog unavailable',
+      retry: vi.fn(),
+    });
+
+    const html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/strategies']}>
+        <Routes>
+          <Route path="/strategies" element={<StrategiesPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(html).toContain('catalog unavailable');
+    expect(html).toContain('Retry');
+    expect(html).not.toContain('Momentum Core');
+  });
+
+  it('renders the core strategy catalog and edit workflow', () => {
     mockUseResearchWorkspaceData.mockReturnValue({
       data: {
         strategies: [
@@ -730,27 +827,22 @@ describe('research workspace pages', () => {
       </MemoryRouter>
     );
 
-    expect(html).toContain('Selected Strategy Detail');
+    expect(html).toContain('Strategy Catalog');
     expect(html).toContain('Momentum');
-    expect(html).toContain('Research Replay Summary');
-    expect(html).toContain('Selected Timeline Event');
-    expect(html).toContain('Open Backtest Detail');
-    expect(html).toContain('Selected Strategy Research Runs');
-    expect(html).toContain('Latest Research Result');
-    expect(html).toContain('Promotion And Execution Readiness');
-    expect(html).toContain('Latest Execution Handoff');
-    expect(html).toContain('Research Governance Overview');
-    expect(html).toContain('Baseline And Champion Analysis');
-    expect(html).toContain('Strategy Promotion Queue');
-    expect(html).toContain('Research Governance Actions');
-    expect(html).toContain('Strategy Comparison Board');
-    expect(html).toContain('Comparison Insights');
-    expect(html).toContain('Recent Governance Actions');
-    expect(html).toContain('Set Baseline');
-    expect(html).toContain('Set Champion');
+    expect(html).toContain('Selected Strategy');
+    expect(html).toContain('Edit Strategy');
+    expect(html).toContain('Backtest Entry');
+    expect(html).toContain('Open Backtest');
+    expect(html).not.toContain('Research Governance');
+    expect(html).not.toContain('Promotion Queue');
+    expect(html).not.toContain('Workflow');
+    expect(html).not.toContain('Audit');
+    expect(html).not.toContain('Handoff');
+    expect(html).not.toContain('Report');
+    expect(html).not.toContain('Stage 2');
   });
 
-  it('renders backtest page with deep-linked run, audit, and workflow step detail', () => {
+  it('renders the core backtest queue and selected result', () => {
     mockUseResearchWorkspaceData.mockReturnValue({
       data: {
         strategies: [
@@ -1142,19 +1234,19 @@ describe('research workspace pages', () => {
       </MemoryRouter>
     );
 
-    expect(html).toContain('Selected Backtest Detail');
-    expect(html).toContain('Research Task Backbone');
-    expect(html).toContain('Open Strategy Detail');
-    expect(html).toContain('Selected Research Event');
-    expect(html).toContain('Review completed');
-    expect(html).toContain('Selected Workflow Step');
-    expect(html).toContain('risk_review');
-    expect(html).toContain('Evaluation And Promotion Guidance');
-    expect(html).toContain('Research Evaluations');
-    expect(html).toContain('Research Operations Workbench');
-    expect(html).toContain('Promotion Governance Queue');
-    expect(html).toContain('Research Governance Trail');
-    expect(html).toContain('Execution Handoff Queue');
+    expect(html).toContain('Backtest Parameters');
+    expect(html).toContain('Run Queue');
+    expect(html).toContain('Selected Result');
+    expect(html).toContain('Strategy Return');
+    expect(html).toContain('Open Strategy');
+    expect(html).not.toContain('Research Operations Workbench');
+    expect(html).not.toContain('Workflow Step');
+    expect(html).not.toContain('Scheduler');
+    expect(html).not.toContain('Incident');
+    expect(html).not.toContain('Audit');
+    expect(html).not.toContain('Handoff');
+    expect(html).not.toContain('Report');
+    expect(html).not.toContain('Stage 2');
   });
 
   it('renders backtest page with strategy source context and execution handoff actions', () => {
@@ -1275,12 +1367,13 @@ describe('research workspace pages', () => {
       </MemoryRouter>
     );
 
-    expect(html).toContain('Selected Backtest Detail');
-    expect(html).toContain('Return to Strategy Timeline');
-    expect(html).toContain('Open Execution Detail');
+    expect(html).toContain('Run Queue');
+    expect(html).toContain('Selected Result');
+    expect(html).toContain('Open Strategy');
+    expect(html).not.toContain('Open Execution Detail');
   });
 
-  it('renders execution page with backtest source context and workflow step deep link', () => {
+  it('renders only the core execution surfaces for a backtest deep link', () => {
     mockUseExecutionConsoleData.mockReturnValue({
       runtimeEvents: [
         {
@@ -1553,30 +1646,16 @@ describe('research workspace pages', () => {
       </MemoryRouter>
     );
 
-    expect(html).toContain('Selected Execution Detail');
-    expect(html).toContain('Research Execution Handoffs');
-    expect(html).toContain('Execution Lifecycle Summary');
-    expect(html).toContain('Execution Recovery Workbench');
-    expect(html).toContain('Broker Event Ingestion');
-    expect(html).toContain('Open Strategy Detail');
-    expect(html).toContain('Approve Routing');
-    expect(html).toContain('Broker Sync');
-    expect(html).toContain('Ingest Ack');
-    expect(html).toContain('Ingest Fill');
-    expect(html).toContain('Simulate Partial Fill');
-    expect(html).toContain('Cancel Plan');
-    expect(html).toContain('Ingest Reject');
-    expect(html).toContain('Execution Reconciliation');
-    expect(html).toContain('Run Reconciliation');
-    expect(html).toContain('Recover Plan');
-    expect(html).toContain('Broker Event Timeline');
-    expect(html).toContain('Order Lifecycle');
-    expect(html).toContain('Return to Backtest Detail');
-    expect(html).toContain('Selected Execution Workflow Step');
-    expect(html).toContain('settlement_watch');
+    expect(html).toContain('Pending Approvals');
+    expect(html).toContain('Paper Orders');
+    expect(html).toContain('Live Orders');
+    expect(html).toContain('Paper Positions');
+    expect(html).toContain('Live Positions');
+    expect(html).toContain('Execution Events');
+    expect(html).not.toMatch(/Workflow|Recovery|Reconciliation|Incident/);
   });
 
-  it('renders execution page with strategy source context and return action', () => {
+  it('does not restore non-core execution detail for a strategy deep link', () => {
     mockUseExecutionConsoleData.mockReturnValue({
       runtimeEvents: [
         {
@@ -1816,13 +1895,9 @@ describe('research workspace pages', () => {
       </MemoryRouter>
     );
 
-    expect(html).toContain('Selected Execution Detail');
-    expect(html).toContain('Research Execution Handoffs');
-    expect(html).toContain('Open Strategy Detail');
-    expect(html).toContain('Broker Sync');
-    expect(html).toContain('Cancel Plan');
-    expect(html).toContain('Execution Reconciliation');
-    expect(html).toContain('Return to Strategy Timeline');
-    expect(html).not.toContain('Return to Backtest Detail');
+    expect(html).toContain('Execution Events');
+    expect(html).not.toMatch(
+      /Research Execution Handoffs|Workflow|Recovery|Reconciliation|Incident/
+    );
   });
 });

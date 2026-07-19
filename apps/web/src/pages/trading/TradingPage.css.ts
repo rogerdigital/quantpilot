@@ -205,6 +205,33 @@ export const chartPanel = style({
   overflow: 'hidden',
 });
 
+export const compactSymbolPicker = style({
+  display: 'none',
+  '@media': {
+    '(max-width: 1180px)': {
+      display: 'grid',
+      gap: '6px',
+      padding: '12px 16px',
+      borderBottom: '1px solid var(--line)',
+      color: 'var(--muted)',
+      font: '600 11px/1 var(--font-data)',
+      letterSpacing: '0.08em',
+      textTransform: 'uppercase',
+    },
+  },
+});
+
+export const compactSymbolSelect = style({
+  width: '100%',
+  minHeight: '44px',
+  padding: '0 12px',
+  border: '1px solid var(--line)',
+  borderRadius: 'var(--radius)',
+  background: 'var(--panel)',
+  color: 'var(--text-strong)',
+  font: '600 13px/1 var(--font-data)',
+});
+
 export const chartPanelHead = style({
   minHeight: '96px',
   padding: '0 16px',

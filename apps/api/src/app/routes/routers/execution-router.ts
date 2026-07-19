@@ -1,15 +1,23 @@
+import type { GatewayConfig } from '../../../gateways/alpaca-config.js';
+import type { BrokerSubmissionResult } from '../../../gateways/broker-orders.js';
 import { writeForbiddenJson } from '../../../modules/auth/permission-catalog.js';
 import { hasPermission } from '../../../modules/auth/service.js';
+import { evaluateExecutionPolicy } from '../../../modules/risk/execution-policy.js';
+import { getKillSwitch } from '../../../modules/risk/risk-state.js';
 import {
+  applyExecutionAction,
   bulkUpdateExecutionPlans,
   getExecutionPlan,
   getExecutionWorkbench,
+  isExecutionAction,
   listBrokerAccountSnapshots,
   listBrokerExecutionEvents,
   listExecutionLedger,
   listExecutionPlans,
   listExecutionRuntimeEvents,
-  updateExecutionPlan,
+  recordExecutionApprovalResult,
+  reserveExecutionPlanApproval,
+  validateExecutionPlanApproval,
 } from '../core-data.js';
 import type { GatewayRouteContext } from '../types.js';
 
@@ -19,6 +27,8 @@ export async function handleExecutionRoutes({
   res,
   readJsonBody,
   writeJson,
+  config,
+  gatewayDependencies,
 }: GatewayRouteContext) {
   const writeForbidden = (permission: string, action = '') =>
     writeForbiddenJson(writeJson, res, permission, action);
@@ -43,7 +53,8 @@ export async function handleExecutionRoutes({
   if (req.method === 'POST' && reqUrl.pathname === '/api/execution/plans/bulk') {
     if (!(await requireApproval('run bulk execution actions'))) return true;
     const body = (await readJsonBody(req)) as Record<string, unknown> | undefined;
-    writeJson(res, 200, bulkUpdateExecutionPlans(body));
+    const result = bulkUpdateExecutionPlans(body);
+    writeJson(res, 'code' in result ? 400 : 200, result);
     return true;
   }
 
@@ -95,13 +106,150 @@ export async function handleExecutionRoutes({
 
   const planAction = reqUrl.pathname.match(/^\/api\/execution\/plans\/([^/]+)\/([^/]+)$/);
   if (req.method === 'POST' && planAction) {
-    if (!(await requireApproval(`run execution action ${planAction[2]}`))) return true;
+    const action = planAction[2];
+    if (!(await requireApproval(`run execution action ${action}`))) return true;
+    if (!isExecutionAction(action)) {
+      writeJson(res, 400, {
+        ok: false,
+        code: 'INVALID_EXECUTION_ACTION',
+        message: 'execution action is not supported',
+      });
+      return true;
+    }
+    if (action === 'approve') {
+      const killSwitch = getKillSwitch();
+      if (killSwitch.active) {
+        writeJson(res, 409, {
+          ok: false,
+          code: 'KILL_SWITCH_ACTIVE',
+          message: 'Execution approval is disabled while the kill switch is active.',
+        });
+        return true;
+      }
+      const approval = validateExecutionPlanApproval(planAction[1]);
+      if (!approval.ok) {
+        writeJson(res, approval.status, approval);
+        return true;
+      }
+      const body = (await readJsonBody(req)) as Record<string, unknown> | undefined;
+      const metadata = {
+        ...(typeof body?.reason === 'string' ? { reason: body.reason } : {}),
+        ...(typeof body?.actor === 'string' ? { actor: body.actor } : {}),
+      };
+      const gatewayConfig = config as GatewayConfig;
+      const usesRemoteBroker = ['alpaca', 'custom-http'].includes(gatewayConfig.brokerAdapter);
+      if (usesRemoteBroker && approval.plan.mode !== gatewayConfig.tradingMode) {
+        writeJson(res, 409, {
+          ok: false,
+          code: 'EXECUTION_PLAN_MODE_MISMATCH',
+          message: `A ${approval.plan.mode} execution plan cannot use the ${gatewayConfig.tradingMode} broker configuration.`,
+          plan: approval.plan,
+        });
+        return true;
+      }
+      const policy = evaluateExecutionPolicy({
+        config: gatewayConfig,
+        permissions: ['execution:approve'],
+        killSwitchActive: getKillSwitch().active,
+      });
+      if (!policy.allowed) {
+        writeJson(res, policy.status, {
+          ok: false,
+          code: policy.code,
+          message: policy.message,
+          plan: approval.plan,
+        });
+        return true;
+      }
+      const reservation = reserveExecutionPlanApproval(planAction[1]);
+      if (!reservation.ok) {
+        writeJson(res, reservation.status, reservation);
+        return true;
+      }
+      let brokerSubmission: BrokerSubmissionResult;
+      if (gatewayConfig.brokerAdapter === 'simulated') {
+        brokerSubmission = {
+          ok: true,
+          status: 200,
+          message: 'Simulated execution plan queued locally; broker state is not available.',
+          orders: reservation.plan.orders.map((order) => ({
+            ...order,
+            id: `sim-${order.clientOrderId}`,
+            status: 'submitted',
+            source: 'simulated',
+          })),
+          rejectedOrders: [],
+          snapshot: {
+            connected: false,
+            message: 'No authoritative simulated broker snapshot is available.',
+            account: null,
+            positions: [],
+            orders: [],
+          },
+        };
+      } else if (gatewayDependencies.submitBrokerOrders) {
+        try {
+          brokerSubmission = await gatewayDependencies.submitBrokerOrders(
+            reservation.plan.orders.map((order) => ({
+              symbol: order.symbol,
+              side: order.side,
+              qty: order.qty,
+              orderType: order.orderType || 'market',
+              ...(['limit', 'stop'].includes(order.orderType || '') ? { price: order.price } : {}),
+              clientOrderId: order.clientOrderId || '',
+            }))
+          );
+        } catch {
+          brokerSubmission = {
+            ok: false,
+            status: 502,
+            code: 'BROKER_SUBMISSION_FAILED',
+            uncertain: true,
+            message: 'Broker submission failed before acknowledgement.',
+            orders: [],
+            rejectedOrders: [],
+            snapshot: {
+              connected: false,
+              message: 'Broker state is unavailable after submission failure.',
+              account: null,
+              positions: [],
+              orders: [],
+            },
+          };
+        }
+      } else {
+        brokerSubmission = {
+          ok: false,
+          status: 503,
+          code: 'BROKER_SUBMISSION_UNAVAILABLE',
+          message: 'Broker submission dependency is unavailable.',
+          orders: [],
+          rejectedOrders: [],
+          snapshot: {
+            connected: false,
+            message: 'Broker submission dependency is unavailable.',
+            account: null,
+            positions: [],
+            orders: [],
+          },
+        };
+      }
+      const result = recordExecutionApprovalResult(
+        approval.plan.id,
+        gatewayConfig.brokerAdapter,
+        brokerSubmission,
+        metadata
+      );
+      writeJson(res, brokerSubmission.ok ? 200 : brokerSubmission.status, {
+        ...result,
+        ...(!brokerSubmission.ok
+          ? { code: brokerSubmission.code || 'BROKER_SUBMISSION_FAILED' }
+          : {}),
+      });
+      return true;
+    }
     const body = (await readJsonBody(req)) as Record<string, unknown> | undefined;
-    const result = updateExecutionPlan(planAction[1], {
-      status: planAction[2],
-      lastAction: planAction[2],
-      metadata: body || {},
-    });
+    const result = applyExecutionAction(planAction[1], action, body || {});
     writeJson(res, result.ok ? 200 : 404, result);
     return true;
   }

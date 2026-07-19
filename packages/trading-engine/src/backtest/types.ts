@@ -41,7 +41,11 @@ export type BacktestConfig = {
   slippageModel?: SlippageModel;
   /** Advanced commission model. If provided, overrides commissionPct. */
   commissionModel?: CommissionModel;
-  /** Optional pre-fetched bars per symbol. If provided, skips synthetic data generation. */
+  /**
+   * Optional pre-fetched adjusted bars per symbol. If provided, skips synthetic data generation.
+   * Missing dates are valued at the last close. Callers must supply an adjusted terminal bar for
+   * delisted or permanently unavailable symbols so that the carried value remains meaningful.
+   */
   externalBars?: Record<string, OhlcvBar[]>;
 };
 

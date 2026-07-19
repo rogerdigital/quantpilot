@@ -6,8 +6,8 @@
 
 - [runtime.ts](../apps/web/src/app/config/runtime.ts)
 - [.env.example](../.env.example)
-- [main.mjs](../apps/api/src/main.mjs)
-- [alpaca.mjs](../apps/api/src/gateways/alpaca.mjs)
+- [main.ts](../apps/api/src/main.ts)
+- [alpaca.ts](../apps/api/src/gateways/alpaca.ts)
 
 ## 推荐接法
 
@@ -15,10 +15,13 @@
 
 ```bash
 VITE_BROKER_PROVIDER=custom-http
-VITE_BROKER_HTTP_URL=/api/broker
+BROKER_ADAPTER=custom-http
+BROKER_UPSTREAM_URL=https://broker.example.com
+BROKER_UPSTREAM_API_KEY=
+BROKER_UPSTREAM_AUTH_SCHEME=Bearer
 ```
 
-然后由 Node gateway 通过 `BROKER_ADAPTER` 决定后端实际接 Alpaca 还是你自己的 HTTP broker。
+浏览器端的 `custom-http` 与 `alpaca` provider 都访问 API base 下的 `/api/v1/broker`。本地开发默认由 Vite 同源代理；SPA 与 API 分离部署时，通过 `VITE_API_BASE_URL` 指向跨源 gateway。Node gateway 再通过 `BROKER_ADAPTER` 决定后端实际接 Alpaca 还是你自己的 HTTP broker。
 
 ## 行情 Provider
 
@@ -59,14 +62,14 @@ VITE_BROKER_HTTP_URL=/api/broker
 - `custom-http`
 - `alpaca`
 
-其中 `custom-http` 现在既可以直连外部 URL，也可以默认走同源 ` /api/broker ` 网关。推荐优先走同源网关。
+`custom-http` 与 `alpaca` 的浏览器端 broker 操作只走 API base 下的 `/api/v1/broker` 网关，不接受单独的浏览器端 broker URL 覆盖。
 
 如果使用 `custom-http`，请求格式为：
 
 - 方法：`POST`
 - Body：订单批次 JSON
 
-如果上游 broker 需要鉴权，建议把 `VITE_BROKER_HTTP_URL` 指向你自己的同源网关，再由服务端注入鉴权头。不要把 broker 密钥放进前端 `VITE_*` 变量。
+自定义上游地址和鉴权只通过服务端 `BROKER_UPSTREAM_URL`、`BROKER_UPSTREAM_API_KEY` 与 `BROKER_UPSTREAM_AUTH_SCHEME` 配置。不要把 broker 地址或密钥放进前端 `VITE_*` 变量。
 
 请求体示例：
 
@@ -111,21 +114,29 @@ VITE_BROKER_HTTP_URL=/api/broker
 - 行情：`https://data.alpaca.markets/v2/stocks/snapshots`
 - 交易：`https://paper-api.alpaca.markets/v2/orders` 或 `https://api.alpaca.markets/v2/orders`
 
-当前前端访问的是：
+当前前端访问的 Alpaca 行情接口是：
 
-- `/api/alpaca/market/snapshots`
-- `/api/alpaca/broker/orders`
-- `/api/alpaca/broker/state`
-- `/api/alpaca/broker/orders/:id`
+- `/api/v1/alpaca/market/snapshots`
+- `/api/v1/alpaca/market/bars`
 
-统一 broker adapter 还提供：
+所有 broker 变更统一通过服务端 mutation 接口，不开放 raw Alpaca mutation：
 
-- `/api/broker/health`
-- `/api/broker/orders`
-- `/api/broker/state`
-- `/api/broker/orders/:id`
+- `POST /api/v1/broker/orders`
+- `DELETE /api/v1/broker/orders/:id`
 
-这些接口由 [alpaca.mjs](../apps/api/src/gateways/alpaca.mjs) 代理到 Alpaca。
+只读 broker 接口为：
+
+- `GET /api/v1/broker/health`
+- `GET /api/v1/broker/state`
+
+raw Alpaca order mutation 路由不对外开放。统一 mutation 会在访问上游前检查：
+
+- 当前会话具有 `execution:approve` 权限；无 token 的本地 operator 保持现有完整权限
+- `simulated` 模式不能连接远程 broker，且 simulated adapter 只能在本地运行
+- `paper` / `live` 模式必须与 Alpaca paper / live endpoint 一致
+- live 模式必须使用有效凭据并设置 `QUANTPILOT_LIVE_TRADING_ACK=I_UNDERSTAND_LIVE_TRADING_RISK`
+
+这些接口由 [alpaca.ts](../apps/api/src/gateways/alpaca.ts) 执行安全检查并代理到实际 broker adapter。
 
 ## 启动方式
 
@@ -133,7 +144,7 @@ VITE_BROKER_HTTP_URL=/api/broker
 2. 选择 `BROKER_ADAPTER=alpaca` 或 `BROKER_ADAPTER=custom-http`
 3. 如果使用 Alpaca，写入 Alpaca Key/Secret；如果使用自定义 broker，写入 `BROKER_UPSTREAM_URL` 与服务端密钥
 4. 启动网关：`npm run gateway`
-5. 启动前端：`npm start`
+5. 启动前端：`npm run dev`
 
 启动前建议先执行一次：
 
@@ -141,4 +152,4 @@ VITE_BROKER_HTTP_URL=/api/broker
 npm run check:runtime-env -- --env-file .env
 ```
 
-开发环境下，Vite 会把 `/api/*` 代理到 `http://127.0.0.1:8787`。
+开发环境下，Vite 只把 `/api/v1` 前缀代理到 `http://127.0.0.1:8787`。生产环境需分别部署静态 SPA 和 Node API gateway，并通过 `VITE_API_BASE_URL` 配置 gateway origin；gateway 必须允许 SPA origin。不要把 gateway 当作 Vite/Vercel 静态产物的一部分。

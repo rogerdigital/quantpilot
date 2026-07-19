@@ -2,8 +2,10 @@ import { style } from '@vanilla-extract/css';
 
 /* ── BREAKPOINTS ────────────────────────────────────────── */
 
-const mobile = 'screen and (max-width: 640px)';
-const tablet = 'screen and (max-width: 1024px)';
+export const shellBreakpoints = {
+  mobile: 'screen and (max-width: 640px)',
+  compact: 'screen and (max-width: 1024px)',
+} as const;
 
 /* ── APP SHELL ──────────────────────────────────────────── */
 
@@ -18,10 +20,10 @@ export const appShell = style({
   padding: 0,
   transition: 'grid-template-columns 0.25s ease',
   '@media': {
-    [tablet]: {
+    [shellBreakpoints.compact]: {
       gridTemplateColumns: '1fr',
     },
-    [mobile]: {
+    [shellBreakpoints.mobile]: {
       overflowX: 'hidden',
     },
   },
@@ -30,7 +32,7 @@ export const appShell = style({
 export const appShellCollapsed = style({
   gridTemplateColumns: '60px 1fr',
   '@media': {
-    [tablet]: {
+    [shellBreakpoints.compact]: {
       gridTemplateColumns: '1fr',
     },
   },
@@ -47,11 +49,12 @@ export const mainPanel = style({
   maxWidth: 'none',
   minWidth: 0,
   '@media': {
-    [tablet]: {
+    [shellBreakpoints.compact]: {
       height: 'auto',
       overflowY: 'visible',
+      paddingBottom: '72px',
     },
-    [mobile]: {
+    [shellBreakpoints.mobile]: {
       padding: '0 12px 80px',
       overflowX: 'hidden',
     },
@@ -72,7 +75,7 @@ export const sidebar = style({
   overflowY: 'auto',
   zIndex: 50,
   '@media': {
-    [tablet]: {
+    [shellBreakpoints.compact]: {
       display: 'none',
     },
   },
@@ -216,7 +219,7 @@ export const topbarMeta = style({
   gap: '10px',
   minWidth: '360px',
   '@media': {
-    [mobile]: {
+    [shellBreakpoints.mobile]: {
       gridTemplateColumns: '1fr',
       minWidth: 0,
     },
@@ -262,19 +265,20 @@ export const metaValueAccent = style({
 export const bottomNav = style({
   display: 'none',
   '@media': {
-    [mobile]: {
+    [shellBreakpoints.compact]: {
       position: 'fixed',
       bottom: 0,
       left: 0,
       right: 0,
       zIndex: 100,
-      display: 'flex',
-      justifyContent: 'space-around',
+      display: 'grid',
+      gridTemplateColumns: 'repeat(5, minmax(0, 1fr))',
       alignItems: 'center',
-      height: '56px',
+      minHeight: '56px',
+      paddingBottom: 'env(safe-area-inset-bottom)',
       background: 'var(--panel)',
       borderTop: '1px solid var(--line)',
-      overflowX: 'auto',
+      overflow: 'visible',
       backdropFilter: 'blur(8px)',
       WebkitBackdropFilter: 'blur(8px)',
     },
@@ -286,7 +290,9 @@ export const bottomNavItem = style({
   flexDirection: 'column',
   alignItems: 'center',
   gap: '2px',
-  padding: '6px 6px',
+  minWidth: 0,
+  minHeight: '44px',
+  padding: '6px',
   background: 'transparent',
   border: 'none',
   color: 'var(--muted)',
@@ -296,7 +302,7 @@ export const bottomNavItem = style({
   cursor: 'pointer',
   textDecoration: 'none',
   transition: 'color 150ms ease',
-  flexShrink: 0,
+  justifyContent: 'center',
   ':hover': {
     color: 'var(--text)',
   },
@@ -314,5 +320,46 @@ export const bottomNavItemActive = style({
     height: '2px',
     background: 'var(--accent)',
     borderRadius: '0 0 1px 1px',
+  },
+});
+
+export const bottomNavMoreWrap = style({
+  position: 'relative',
+  minWidth: 0,
+  display: 'grid',
+});
+
+export const mobileMoreMenu = style({
+  position: 'fixed',
+  right: '12px',
+  bottom: 'calc(64px + env(safe-area-inset-bottom))',
+  zIndex: 110,
+  display: 'grid',
+  minWidth: '220px',
+  padding: '6px',
+  border: '1px solid var(--line)',
+  borderRadius: 'var(--radius)',
+  background: 'var(--panel)',
+  boxShadow: 'var(--shadow-panel)',
+});
+
+export const mobileMoreMenuItem = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: '10px',
+  minHeight: '44px',
+  padding: '0 12px',
+  borderRadius: 'var(--radius-sm)',
+  color: 'var(--text)',
+  fontSize: '13px',
+  fontFamily: 'var(--font-ui)',
+  textDecoration: 'none',
+  ':hover': {
+    color: 'var(--accent)',
+    background: 'var(--panel-2)',
+  },
+  ':focus-visible': {
+    outline: '2px solid var(--accent)',
+    outlineOffset: '-2px',
   },
 });

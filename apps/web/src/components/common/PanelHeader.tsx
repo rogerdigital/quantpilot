@@ -13,7 +13,7 @@ export function PanelHeader({ title, badge, description }: PanelHeaderProps) {
   return (
     <div className={css.panelHeaderWrap}>
       <div className={css.panelHeaderContent}>
-        <div className={css.panelHeaderTitle}>{title}</div>
+        <h2 className={css.panelHeaderTitle}>{title}</h2>
         {description && <p className={css.panelHeaderDescription}>{description}</p>}
       </div>
       {badge}

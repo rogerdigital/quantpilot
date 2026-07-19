@@ -22,6 +22,66 @@ type Holding = {
   avgCost: number;
 };
 
+type SellIntent = {
+  symbol: string;
+  bar: OhlcvBar;
+};
+
+type BuyIntent = {
+  symbol: string;
+  bar: OhlcvBar;
+  desiredValue: number;
+};
+
+function calculatePortfolioValue(
+  cash: number,
+  holdings: Map<string, Holding>,
+  prices: Map<string, number>
+): number {
+  let value = cash;
+  for (const [symbol, holding] of holdings) {
+    const price = prices.get(symbol);
+    if (price !== undefined) value += holding.qty * price;
+  }
+  return value;
+}
+
+function calculateBuyFill(
+  price: number,
+  volume: number,
+  budget: number,
+  availableCash: number,
+  slippageConfig: SlippageConfig,
+  commissionConfig: CommissionConfig
+): { qty: number; execPrice: number; commission: number; cost: number } | undefined {
+  if (price <= 0 || budget <= 0 || availableCash <= 0) return undefined;
+
+  let low = 1;
+  let high = Math.floor(budget / price);
+  let bestFill: { qty: number; execPrice: number; commission: number; cost: number } | undefined;
+
+  while (low <= high) {
+    const qty = Math.floor((low + high) / 2);
+    const { executionPrice: execPrice } = calcSlippage(
+      { price, quantity: qty, side: 'buy', volume },
+      slippageConfig
+    );
+    const commission = calcCommission(
+      { quantity: qty, price: execPrice, side: 'buy' },
+      commissionConfig
+    ).commission;
+    const cost = qty * execPrice + commission;
+    if (cost <= budget && cost <= availableCash) {
+      bestFill = { qty, execPrice, commission, cost };
+      low = qty + 1;
+    } else {
+      high = qty - 1;
+    }
+  }
+
+  return bestFill;
+}
+
 /**
  * Inline scoring: mirrors scoreStock() logic without mutating external state.
  * Returns score (0-100) and signal ('BUY' | 'HOLD' | 'SELL').
@@ -52,10 +112,38 @@ type SymbolState = {
   symbol: string;
   drift: number;
   volatilityParam: number;
-  bars: Map<string, { open: number; high: number; low: number; close: number; volume: number }>;
+  bars: Map<string, OhlcvBar>;
   tradingDates: string[];
   history: number[];
 };
+
+function validateExternalBars(symbol: string, bars: OhlcvBar[]): void {
+  const dates = new Set<string>();
+
+  for (const bar of bars) {
+    const date = typeof bar?.time === 'string' && bar.time.length > 0 ? bar.time : '<unknown>';
+    if (date === '<unknown>') {
+      throw new RangeError(`Invalid external bar for ${symbol} at ${date}: time must be non-empty`);
+    }
+    if (dates.has(date)) {
+      throw new RangeError(`Invalid external bar for ${symbol} at ${date}: duplicate time`);
+    }
+    dates.add(date);
+
+    for (const field of ['open', 'high', 'low', 'close'] as const) {
+      if (!Number.isFinite(bar[field]) || bar[field] <= 0) {
+        throw new RangeError(
+          `Invalid external bar for ${symbol} at ${date}: ${field} must be finite and positive`
+        );
+      }
+    }
+    if (!Number.isFinite(bar.volume) || bar.volume < 0) {
+      throw new RangeError(
+        `Invalid external bar for ${symbol} at ${date}: volume must be finite and non-negative`
+      );
+    }
+  }
+}
 
 export function runBacktestEngine(config: BacktestConfig): BacktestResult {
   const {
@@ -84,9 +172,9 @@ export function runBacktestEngine(config: BacktestConfig): BacktestResult {
   // Build per-symbol OHLCV maps
   const symbolStates: SymbolState[] = universe.map((symbol) => {
     // Use external bars if provided (from Alpaca), otherwise generate synthetic data
-    const rawBars: OhlcvBar[] = config.externalBars?.[symbol]
-      ? config.externalBars[symbol]
-      : generateHistoricalOhlcv(symbol, startDate, endDate);
+    const externalBars = config.externalBars?.[symbol];
+    if (externalBars) validateExternalBars(symbol, externalBars);
+    const rawBars: OhlcvBar[] = externalBars ?? generateHistoricalOhlcv(symbol, startDate, endDate);
     const bars = new Map(rawBars.map((b) => [b.time, b]));
     const tradingDates = rawBars.map((b) => b.time);
 
@@ -128,33 +216,28 @@ export function runBacktestEngine(config: BacktestConfig): BacktestResult {
   const holdings: Map<string, Holding> = new Map();
   const equityCurve: DailyEquityPoint[] = [];
   const trades: BacktestTrade[] = [];
+  const lastCloseBySymbol: Map<string, number> = new Map();
 
   for (const date of allDates) {
-    // Update price histories
-    symbolStates.forEach((ss) => {
+    const currentBars = new Map<string, OhlcvBar>();
+    const openingPrices = new Map(lastCloseBySymbol);
+    for (const ss of symbolStates) {
       const bar = ss.bars.get(date);
-      if (bar) ss.history.push(bar.close);
-    });
-
-    // Current market prices
-    const prices: Map<string, number> = new Map();
-    symbolStates.forEach((ss) => {
-      const bar = ss.bars.get(date);
-      if (bar) prices.set(ss.symbol, bar.close);
-    });
-
-    // Calculate portfolio equity
-    let portfolioValue = cash;
-    for (const [sym, holding] of holdings) {
-      const price = prices.get(sym);
-      if (price) portfolioValue += holding.qty * price;
+      if (bar) {
+        currentBars.set(ss.symbol, bar);
+        openingPrices.set(ss.symbol, bar.open);
+      }
     }
 
-    // Score each symbol and generate orders
+    const openingPortfolioValue = calculatePortfolioValue(cash, holdings, openingPrices);
+    const sellIntents: SellIntent[] = [];
+    const buyIntents: BuyIntent[] = [];
+
+    // Generate all intents from prior closes and the immutable opening snapshot.
     for (const ss of symbolStates) {
       if (ss.history.length < 5) continue;
 
-      const bar = ss.bars.get(date);
+      const bar = currentBars.get(ss.symbol);
       if (!bar) continue;
 
       const { signal } = scoreFromHistory(
@@ -165,91 +248,114 @@ export function runBacktestEngine(config: BacktestConfig): BacktestResult {
         sellThreshold
       );
 
-      const currentPrice = bar.close;
+      const currentPrice = bar.open;
       const holding = holdings.get(ss.symbol);
       const currentPositionValue = holding ? holding.qty * currentPrice : 0;
-      const currentWeight = portfolioValue > 0 ? currentPositionValue / portfolioValue : 0;
+      const currentWeight =
+        openingPortfolioValue > 0 ? currentPositionValue / openingPortfolioValue : 0;
 
       if (signal === 'BUY' && currentWeight < maxPositionWeight * 0.85) {
-        // Buy up to maxPositionWeight
-        const targetValue = portfolioValue * maxPositionWeight;
-        const buyValue = Math.min(targetValue - currentPositionValue, cash * 0.95);
-        if (buyValue > 100) {
-          // Estimate quantity for slippage calculation
-          const estimatedQty = Math.floor(buyValue / currentPrice);
-          const slippageResult = calcSlippage(
-            { price: currentPrice, quantity: estimatedQty, side: 'buy', volume: bar.volume },
-            slippageConfig
-          );
-          const execPrice = slippageResult.executionPrice;
-          // Solve qty + commission so they stay consistent: commission depends
-          // on the final filled qty, so iterate once (commission models are
-          // linear in qty, a single recompute is sufficient).
-          const provisionalCommission = calcCommission(
-            { quantity: estimatedQty, price: execPrice, side: 'buy' },
-            commissionConfig
-          ).commission;
-          const qty = Math.floor((buyValue - provisionalCommission) / execPrice);
-          if (qty > 0) {
-            // Recompute commission against the actual filled qty, then verify
-            // the total cost still fits within the budget (and available cash).
-            const commission = calcCommission(
-              { quantity: qty, price: execPrice, side: 'buy' },
-              commissionConfig
-            ).commission;
-            const cost = qty * execPrice + commission;
-            if (cost <= cash) {
-              cash -= cost;
-              portfolioValue -= cost;
-              const existing = holdings.get(ss.symbol);
-              if (existing) {
-                const totalQty = existing.qty + qty;
-                existing.avgCost = (existing.qty * existing.avgCost + qty * execPrice) / totalQty;
-                existing.qty = totalQty;
-              } else {
-                holdings.set(ss.symbol, { qty, avgCost: execPrice });
-              }
-              trades.push({ date, symbol: ss.symbol, side: 'buy', qty, price: execPrice, pnl: 0 });
-            }
-          }
-        }
+        const targetValue = openingPortfolioValue * maxPositionWeight;
+        const desiredValue = targetValue - currentPositionValue;
+        if (desiredValue > 100) buyIntents.push({ symbol: ss.symbol, bar, desiredValue });
       } else if (signal === 'SELL' && holding && holding.qty > 0) {
-        // Sell 50% of position
-        const sellQty = Math.floor(holding.qty * 0.5);
-        if (sellQty > 0) {
-          const slippageResult = calcSlippage(
-            { price: currentPrice, quantity: sellQty, side: 'sell', volume: bar.volume },
-            slippageConfig
-          );
-          const execPrice = slippageResult.executionPrice;
-          const commissionResult = calcCommission(
-            { quantity: sellQty, price: execPrice, side: 'sell' },
-            commissionConfig
-          );
-          const commission = commissionResult.commission;
-          const proceeds = sellQty * execPrice - commission;
-          const pnl = (execPrice - holding.avgCost) * sellQty - commission;
-          cash += proceeds;
-          holding.qty -= sellQty;
-          if (holding.qty <= 0) holdings.delete(ss.symbol);
-          trades.push({
-            date,
-            symbol: ss.symbol,
-            side: 'sell',
-            qty: sellQty,
-            price: execPrice,
-            pnl,
-          });
-        }
+        sellIntents.push({ symbol: ss.symbol, bar });
       }
     }
 
-    // Recompute equity after trades
-    let equity = cash;
-    for (const [sym, holding] of holdings) {
-      const price = prices.get(sym) ?? 0;
-      equity += holding.qty * price;
+    const bySymbol = <T extends { symbol: string }>(left: T, right: T) =>
+      left.symbol < right.symbol ? -1 : left.symbol > right.symbol ? 1 : 0;
+
+    for (const intent of sellIntents.sort(bySymbol)) {
+      const holding = holdings.get(intent.symbol);
+      if (!holding) continue;
+
+      const sellQty = Math.floor(holding.qty * 0.5);
+      if (sellQty <= 0) continue;
+
+      const { executionPrice: execPrice } = calcSlippage(
+        {
+          price: intent.bar.open,
+          quantity: sellQty,
+          side: 'sell',
+          volume: intent.bar.volume,
+        },
+        slippageConfig
+      );
+      const commission = calcCommission(
+        { quantity: sellQty, price: execPrice, side: 'sell' },
+        commissionConfig
+      ).commission;
+      const proceeds = sellQty * execPrice - commission;
+      if (cash + proceeds < 0) continue;
+
+      const pnl = proceeds - sellQty * holding.avgCost;
+      cash += proceeds;
+      holding.qty -= sellQty;
+      if (holding.qty <= 0) holdings.delete(intent.symbol);
+      trades.push({
+        date,
+        symbol: intent.symbol,
+        side: 'sell',
+        qty: sellQty,
+        price: execPrice,
+        pnl,
+      });
     }
+
+    const totalDesiredValue = buyIntents.reduce((sum, intent) => sum + intent.desiredValue, 0);
+    const availableBuyCash = cash * 0.95;
+    const allocationScale =
+      totalDesiredValue > availableBuyCash ? availableBuyCash / totalDesiredValue : 1;
+
+    for (const intent of buyIntents.sort(bySymbol)) {
+      const budget = intent.desiredValue * allocationScale;
+      if (budget <= 100) continue;
+
+      const fill = calculateBuyFill(
+        intent.bar.open,
+        intent.bar.volume,
+        budget,
+        cash,
+        slippageConfig,
+        commissionConfig
+      );
+      if (!fill || fill.cost > cash) continue;
+
+      cash -= fill.cost;
+      const existing = holdings.get(intent.symbol);
+      if (existing) {
+        const totalQty = existing.qty + fill.qty;
+        const totalCost =
+          existing.qty * existing.avgCost + fill.qty * fill.execPrice + fill.commission;
+        existing.avgCost = totalCost / totalQty;
+        existing.qty = totalQty;
+      } else {
+        holdings.set(intent.symbol, {
+          qty: fill.qty,
+          avgCost: (fill.qty * fill.execPrice + fill.commission) / fill.qty,
+        });
+      }
+      trades.push({
+        date,
+        symbol: intent.symbol,
+        side: 'buy',
+        qty: fill.qty,
+        price: fill.execPrice,
+        pnl: 0,
+      });
+    }
+
+    // Today's closes become available only after all today's trades.
+    for (const ss of symbolStates) {
+      const bar = currentBars.get(ss.symbol);
+      if (bar) {
+        ss.history.push(bar.close);
+        lastCloseBySymbol.set(ss.symbol, bar.close);
+      }
+    }
+
+    const equity = calculatePortfolioValue(cash, holdings, lastCloseBySymbol);
     equityCurve.push({ date, equity, cash });
   }
 
