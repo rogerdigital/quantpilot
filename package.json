@@ -26,11 +26,12 @@
     "test:api": "node --import tsx/esm --test apps/api/test/*.test.ts",
     "test:engine": "node --import tsx/esm --test packages/trading-engine/test/*.ts",
     "test:web": "vitest run --config apps/web/vite.config.ts apps/web/src/app/api/http.test.ts apps/web/src/app/providers/broker.test.ts apps/web/src/modules/console/execution-collection-configs.test.ts apps/web/src/modules/console/execution-inspection-configs.test.ts apps/web/src/modules/console/execution-operations.test.ts apps/web/src/modules/console/execution-panels.test.tsx apps/web/src/modules/console/console.utils.test.ts apps/web/src/modules/console/useExecutionConsoleData.test.tsx apps/web/src/modules/research/research-navigation.test.ts apps/web/src/modules/research/useResearchWorkspaceData.test.tsx apps/web/src/modules/permissions/permissionCopy.test.ts apps/web/src/pages/research-pages.test.tsx apps/web/src/pages/settings-page.test.tsx apps/web/src/pages/ui-workflow-polish.test.tsx apps/web/src/modules/risk/risk-workbench.test.tsx apps/web/src/app/styles/style.test.ts apps/web/src/store/trading-system/TradingSystemProvider.test.tsx apps/web/src/components/approval-drawer/ApprovalDrawer.test.tsx apps/web/src/components/layout/ConsoleChrome.test.tsx apps/web/src/components/shared-ui-semantics.test.tsx apps/web/src/components/trading/QuickOrderBar.test.ts apps/web/src/hooks/useRetryableAction.test.ts --environment node",
+    "test:e2e": "playwright test",
     "lint": "biome check --diagnostic-level=error .",
     "lint:fix": "biome check --write .",
     "format": "biome format --write .",
     "typecheck": "node --import tsx/esm scripts/typecheck-all.ts",
-    "verify": "npm run check:workspaces && npm run check:lockfile && npm run check:no-js-source && npm run check:no-root-artifacts && npm run check:runtime-env && npm run lint && npm run test:engine && npm run test:api && npm run test:web && npm run typecheck && npm run build",
+    "verify": "npm run check:workspaces && npm run check:lockfile && npm run check:no-js-source && npm run check:no-root-artifacts && node --import tsx/esm --test scripts/check-runtime-env.test.ts && npm run check:runtime-env && npm run lint && npm run test:engine && npm run test:api && npm run test:web && npm run typecheck && npm run build && npm run test:e2e",
     "gateway": "node --import tsx/esm apps/api/src/main.ts"
   },
   "keywords": [
@@ -51,6 +52,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.4.11",
+    "@playwright/test": "^1.61.1",
     "@testing-library/dom": "^10.4.1",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.2",

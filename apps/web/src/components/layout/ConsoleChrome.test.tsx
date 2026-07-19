@@ -6,6 +6,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { LocaleProvider, useLocale } from '../../modules/console/console.i18n.tsx';
 import { CommandPalette } from '../command-palette/CommandPalette.tsx';
+import { shellBreakpoints } from './ConsoleChrome.css.ts';
 import { GlobalToolbar, TabPanel } from './ConsoleChrome.tsx';
 import { MobileBottomNav } from './MobileBottomNav.tsx';
 
@@ -73,6 +74,11 @@ function LocaleSwitchHarness() {
 describe('compact console navigation', () => {
   beforeEach(() => {
     window.localStorage.setItem('quantpilot-locale', 'en');
+  });
+
+  it('keeps the shared shell breakpoints aligned with tablet and mobile navigation', () => {
+    expect(shellBreakpoints.compact).toBe('screen and (max-width: 1024px)');
+    expect(shellBreakpoints.mobile).toBe('screen and (max-width: 640px)');
   });
 
   it('keeps five primary destinations visible and every console route reachable', () => {

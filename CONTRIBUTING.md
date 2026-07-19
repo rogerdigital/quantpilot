@@ -2,7 +2,7 @@
 
 Thanks for contributing to QuantPilot.
 
-This repository is organized as a layered monorepo. Contributions should preserve those boundaries instead of adding shortcut paths around risk, execution, account scope, workflow, or control-plane contracts.
+This repository is organized as a small layered monorepo. Contributions should preserve those boundaries instead of adding shortcut paths around risk, execution, or broker contracts.
 
 ## Working Principles
 
@@ -23,6 +23,7 @@ Install dependencies:
 
 ```bash
 npm install
+npx playwright install chromium
 ```
 
 Start the main local processes when needed:
@@ -30,7 +31,6 @@ Start the main local processes when needed:
 ```bash
 npm run dev
 npm run gateway
-npm run worker
 ```
 
 ## Repository Structure
@@ -39,12 +39,9 @@ The main working areas are:
 
 - `apps/web`: operator console and frontend workflows
 - `apps/api`: API contracts, domain services, and gateway assembly
-- `apps/worker`: background jobs and queued workflow execution
-- `packages/control-plane-store`: persistence and repository contracts
-- `packages/control-plane-runtime`: shared API/worker runtime assembly
-- `packages/task-workflow-engine`: workflow execution paths
 - `packages/trading-engine`: shared trading logic
 - `packages/shared-types`: shared contracts across frontend and backend
+- `packages/ui`: shared Vanilla Extract UI primitives
 
 For architectural background, see [README.md](./README.md) and [docs/architecture/project-structure.md](./docs/architecture/project-structure.md).
 
@@ -61,13 +58,12 @@ For architectural background, see [README.md](./README.md) and [docs/architectur
 Use targeted checks during development:
 
 ```bash
-npm run test:control-plane
-npm run test:runtime
 npm run test:engine
 npm run test:api
-npm run test:worker
 npm run test:web
+npm run test:e2e
 npm run typecheck
+npm run build
 ```
 
 Before pushing, run:
@@ -92,7 +88,7 @@ Primary documentation entry points:
 - [README.md](./README.md)
 - [README.zh-CN.md](./README.zh-CN.md)
 - [docs/deployment.md](./docs/deployment.md)
-- [docs/control-plane-migrations.md](./docs/control-plane-migrations.md)
+- [docs/integrations.md](./docs/integrations.md)
 - [docs/operations-handbook.md](./docs/operations-handbook.md)
 
 ## Safety Boundaries
@@ -112,6 +108,6 @@ A strong change set usually includes:
 - A narrow scope
 - Clear validation evidence
 - Updated docs when behavior or operations change
-- No hidden coupling that bypasses the current control-plane model
+- No hidden coupling that bypasses the current gateway and execution model
 
 If a change affects production-readiness surfaces such as persistence, maintenance, workspace scope, permissions, monitoring, or workflow recovery, include the related operational impact in the PR description.

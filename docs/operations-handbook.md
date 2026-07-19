@@ -29,6 +29,8 @@ Open:
 http://localhost:8080/
 ```
 
+The Vite development server proxies only `/api/v1` requests to the gateway at `http://127.0.0.1:8787`. Broker mutations use `POST /api/v1/broker/orders` and `DELETE /api/v1/broker/orders/:id`; raw Alpaca mutation routes are not exposed.
+
 Expected:
 
 - Dashboard renders.
@@ -44,6 +46,7 @@ Use these during development:
 npm run test:api
 npm run test:web
 npm run test:engine
+npm run test:e2e
 npm run typecheck
 npm run build
 ```
@@ -60,9 +63,20 @@ Supported:
 
 - `simulated`
 - `paper`
-- `live` (off by default; requires `QUANTPILOT_TRADING_MODE=live`, `ALPACA_USE_PAPER=false`, valid Alpaca credentials, and `QUANTPILOT_LIVE_TRADING_ACK=I_UNDERSTAND_LIVE_TRADING_RISK`)
+- `live` (off by default)
+
+Live trading requires all four gates:
+
+1. `QUANTPILOT_TRADING_MODE=live`
+2. `ALPACA_USE_PAPER=false`
+3. Valid `ALPACA_KEY_ID` and `ALPACA_SECRET_KEY` credentials
+4. `QUANTPILOT_LIVE_TRADING_ACK=I_UNDERSTAND_LIVE_TRADING_RISK`
 
 If live trading activates without all four gates satisfied, treat it as a safety bug.
+
+## Deployment Boundary
+
+Deploy the web console as a static SPA and the Node gateway as a separate API service. Route the deployed SPA's `/api/v1` traffic to the gateway. The SPA host does not execute the gateway and must never receive broker credentials.
 
 ## Recovery
 

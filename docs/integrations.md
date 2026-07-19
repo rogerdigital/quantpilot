@@ -21,7 +21,7 @@ BROKER_UPSTREAM_API_KEY=
 BROKER_UPSTREAM_AUTH_SCHEME=Bearer
 ```
 
-浏览器端的 `custom-http` 与 `alpaca` provider 都固定访问同源 `/api/v1/broker`。Node gateway 再通过 `BROKER_ADAPTER` 决定后端实际接 Alpaca 还是你自己的 HTTP broker。
+浏览器端的 `custom-http` 与 `alpaca` provider 都访问 API base 下的 `/api/v1/broker`。本地开发默认由 Vite 同源代理；SPA 与 API 分离部署时，通过 `VITE_API_BASE_URL` 指向跨源 gateway。Node gateway 再通过 `BROKER_ADAPTER` 决定后端实际接 Alpaca 还是你自己的 HTTP broker。
 
 ## 行情 Provider
 
@@ -62,7 +62,7 @@ BROKER_UPSTREAM_AUTH_SCHEME=Bearer
 - `custom-http`
 - `alpaca`
 
-`custom-http` 与 `alpaca` 的浏览器端 broker 操作只走同源 `/api/v1/broker` 网关，不接受浏览器端 broker URL 覆盖。
+`custom-http` 与 `alpaca` 的浏览器端 broker 操作只走 API base 下的 `/api/v1/broker` 网关，不接受单独的浏览器端 broker URL 覆盖。
 
 如果使用 `custom-http`，请求格式为：
 
@@ -119,7 +119,7 @@ BROKER_UPSTREAM_AUTH_SCHEME=Bearer
 - `/api/v1/alpaca/market/snapshots`
 - `/api/v1/alpaca/market/bars`
 
-所有 broker 变更统一通过：
+所有 broker 变更统一通过服务端 mutation 接口，不开放 raw Alpaca mutation：
 
 - `POST /api/v1/broker/orders`
 - `DELETE /api/v1/broker/orders/:id`
@@ -144,7 +144,7 @@ raw Alpaca order mutation 路由不对外开放。统一 mutation 会在访问�
 2. 选择 `BROKER_ADAPTER=alpaca` 或 `BROKER_ADAPTER=custom-http`
 3. 如果使用 Alpaca，写入 Alpaca Key/Secret；如果使用自定义 broker，写入 `BROKER_UPSTREAM_URL` 与服务端密钥
 4. 启动网关：`npm run gateway`
-5. 启动前端：`npm start`
+5. 启动前端：`npm run dev`
 
 启动前建议先执行一次：
 
@@ -152,4 +152,4 @@ raw Alpaca order mutation 路由不对外开放。统一 mutation 会在访问�
 npm run check:runtime-env -- --env-file .env
 ```
 
-开发环境下，Vite 会把 `/api/*` 代理到 `http://127.0.0.1:8787`。
+开发环境下，Vite 只把 `/api/v1` 前缀代理到 `http://127.0.0.1:8787`。生产环境需分别部署静态 SPA 和 Node API gateway，并通过 `VITE_API_BASE_URL` 配置 gateway origin；gateway 必须允许 SPA origin。不要把 gateway 当作 Vite/Vercel 静态产物的一部分。
