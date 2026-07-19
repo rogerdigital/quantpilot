@@ -1,5 +1,8 @@
-export type ProviderKind = 'simulated' | 'custom-http' | 'alpaca';
-export type TradingRuntimeMode = 'simulated' | 'paper' | 'live';
+export const PROVIDER_KINDS = ['simulated', 'custom-http', 'alpaca'] as const;
+export type ProviderKind = (typeof PROVIDER_KINDS)[number];
+
+export const TRADING_RUNTIME_MODES = ['simulated', 'paper', 'live'] as const;
+export type TradingRuntimeMode = (typeof TRADING_RUNTIME_MODES)[number];
 
 export type RuntimeConfig = {
   refreshMs: number;

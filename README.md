@@ -9,7 +9,7 @@ QuantPilot is a local-first quantitative research and execution console. It keep
 ## Safety Boundaries
 
 - Supported runtime modes are `simulated`, `paper`, and `live`. `simulated` is the default.
-- Live trading is off by default and multi-gated: it requires `QUANTPILOT_TRADING_MODE=live`, `ALPACA_USE_PAPER=false`, valid Alpaca credentials, and the explicit acknowledgement `QUANTPILOT_LIVE_TRADING_ACK=I_UNDERSTAND_LIVE_TRADING_RISK`. Any missing gate falls back to non-live behavior.
+- Live trading is off by default and multi-gated: it requires `QUANTPILOT_TRADING_MODE=live`, `ALPACA_USE_PAPER=false`, valid Alpaca credentials, and the explicit acknowledgement `QUANTPILOT_LIVE_TRADING_ACK=I_UNDERSTAND_LIVE_TRADING_RISK`. If any gate is missing, live execution remains disabled.
 - Browser code must not hold broker secrets; credentials live only in the API gateway environment.
 - Risk checks and the kill switch must be enforced before execution actions.
 - QuantPilot is a research and execution console, not an unattended trading bot.
@@ -32,19 +32,16 @@ Copy `.env.example` to `.env` when you need local overrides.
 | Variable | Purpose |
 |----------|---------|
 | `VITE_REFRESH_MS` | Frontend refresh interval, default `5000` |
-| `VITE_TRADING_MODE` | `simulated` or `paper` |
+| `VITE_TRADING_MODE` | Browser runtime mode: `simulated`, `paper`, or `live` |
+| `VITE_API_BASE_URL` | Absolute API gateway origin for hosted SPA builds; empty uses the local proxy |
 | `VITE_MARKET_DATA_PROVIDER` | `simulated`, `custom-http`, or `alpaca` |
-| `VITE_MARKET_DATA_HTTP_URL` | Optional HTTP market data gateway URL when using `custom-http` |
+| `VITE_MARKET_DATA_HTTP_URL` | Required HTTP market data URL when using `custom-http` |
 | `VITE_BROKER_PROVIDER` | `simulated`, `custom-http`, or `alpaca` |
 | `GATEWAY_PORT` | API gateway port, default `8787` |
 | `CORS_ORIGINS` | Allowed frontend origins for the API gateway |
 | `RATE_LIMIT_WINDOW_MS` | API gateway rate-limit window |
 | `RATE_LIMIT_MAX` | API gateway request limit per window |
 | `QUANTPILOT_TRADING_MODE` | API runtime mode: `simulated`, `paper`, or `live` |
-| `QUANTPILOT_CONTROL_PLANE_NAMESPACE` | Local API namespace |
-| `DEMO_USERNAME` | Local demo session username |
-| `DEMO_PASSWORD` | Local demo session password |
-| `QUANTPILOT_USE_MOCK_DATA` | `true` uses synthetic data; `false` uses the Alpaca gateway. Default `false` |
 | `ALPACA_KEY_ID` | Alpaca API key id (gateway only) |
 | `ALPACA_SECRET_KEY` | Alpaca API secret (gateway only) |
 | `ALPACA_USE_PAPER` | `true` (default) targets the paper endpoint; `false` targets live |
@@ -54,9 +51,14 @@ Copy `.env.example` to `.env` when you need local overrides.
 | `BROKER_UPSTREAM_API_KEY` | Optional server-only API key for the custom broker |
 | `BROKER_UPSTREAM_AUTH_SCHEME` | Custom broker auth scheme, default `Bearer` |
 
-Both remote browser providers call the same-origin `/api/v1/broker` gateway. With
-`VITE_BROKER_PROVIDER=custom-http`, configure the upstream only on the server
-using `BROKER_ADAPTER=custom-http` and the `BROKER_UPSTREAM_*` variables.
+Both remote browser providers call the unified `/api/v1/broker` gateway path.
+Local development reaches it through the same-origin proxy; hosted builds prepend
+`VITE_API_BASE_URL`. With `VITE_BROKER_PROVIDER=custom-http`, configure the upstream
+only on the server using `BROKER_ADAPTER=custom-http` and `BROKER_UPSTREAM_*`.
+
+For production, Vercel hosts the SPA from `apps/web/dist` while the Node.js API
+gateway runs as a separate service. Set `VITE_API_BASE_URL` for the hosted build;
+local development leaves it empty and proxies `/api/v1` to port `8787`.
 
 ---
 
@@ -71,7 +73,7 @@ using `BROKER_ADAPTER=custom-http` and the `BROKER_UPSTREAM_*` variables.
 | Backtest | Backtest specs, runs, result panels, costs and slippage |
 | Execution | Simulated, paper, or live plans, orders, positions and event log |
 | Risk | Basic limits, risk state and kill switch |
-| Settings | Runtime mode, refresh interval, provider and risk settings |
+| Settings | Runtime/provider status, risk parameters, language and theme |
 
 ## Architecture
 
