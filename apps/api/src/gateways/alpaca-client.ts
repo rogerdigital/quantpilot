@@ -1,14 +1,24 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { GatewayConfig } from './alpaca-config.js';
 
+export function applyCors(req: IncomingMessage, res: ServerResponse) {
+  const allowedOrigins = (process.env.CORS_ORIGINS || 'http://localhost:8080')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean);
+  const origin = req.headers.origin;
+  if (origin && allowedOrigins.includes(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+  }
+  res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Request-Id');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+}
+
 export function writeJson(res: ServerResponse, statusCode: number, payload: unknown) {
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
-    'Access-Control-Allow-Origin':
-      process.env.CORS_ORIGINS?.split(',')[0]?.trim() || 'http://localhost:8080',
-    'Access-Control-Allow-Headers': 'Content-Type',
-    'Access-Control-Allow-Methods': 'GET,POST,DELETE,OPTIONS',
   });
   res.end(JSON.stringify(payload));
 }

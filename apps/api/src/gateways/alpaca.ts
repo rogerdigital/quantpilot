@@ -18,6 +18,7 @@ import { getSession } from '../modules/auth/service.js';
 import { evaluateExecutionPolicy } from '../modules/risk/execution-policy.js';
 import { getKillSwitch } from '../modules/risk/risk-state.js';
 import {
+  applyCors,
   executeBrokerCycle,
   getBrokerHealthSnapshot,
   getMarketSnapshot,
@@ -61,10 +62,12 @@ export function createGatewayHandler(options: Record<string, unknown> = {}) {
     req: import('node:http').IncomingMessage,
     res: import('node:http').ServerResponse
   ) {
+    applyCors(req, res);
     const reqId = requestIdHttp(req, res);
     try {
       if (req.method === 'OPTIONS') {
-        writeJson(res, 204, {});
+        res.writeHead(204);
+        res.end();
         return;
       }
       if (!rateLimitHttp(req, res)) {

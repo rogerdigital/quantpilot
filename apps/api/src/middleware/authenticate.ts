@@ -3,7 +3,6 @@ import { verifyToken } from '../modules/auth/jwt-service.js';
 
 /**
  * Paths that bypass authentication entirely (health checks, auth endpoints).
- * Kept in sync with the legacy Hono authMiddleware PUBLIC_PATHS.
  */
 const PUBLIC_PATHS = new Set([
   '/api/health',

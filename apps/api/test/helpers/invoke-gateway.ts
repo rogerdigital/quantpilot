@@ -47,7 +47,7 @@ export async function invokeGatewayRoute(
   const res = {
     writeHead(code: number, nextHeaders: Record<string, any> = {}) {
       statusCode = code;
-      responseHeaders = nextHeaders;
+      responseHeaders = { ...responseHeaders, ...nextHeaders };
     },
     setHeader(name: string, value: any) {
       responseHeaders[name] = value;
