@@ -78,7 +78,7 @@ export function createGatewayConfig(overrides: Record<string, unknown> = {}): Ga
     'iex') as string;
   const brokerAdapter = (overrides.brokerAdapter ??
     process.env.BROKER_ADAPTER ??
-    'alpaca') as string;
+    'simulated') as string;
   const brokerUpstreamUrl = (
     (overrides.brokerUpstreamUrl ?? process.env.BROKER_UPSTREAM_URL ?? '') as string
   ).replace(/\/$/, '');

@@ -45,12 +45,16 @@ export type TerminalOrderRequest = {
   orderType: 'limit' | 'market' | 'stop';
   qty: number;
   price?: number;
-  source: 'trading-terminal';
+  source: 'trading-terminal' | 'live-intent';
+  mode?: 'paper' | 'live';
+  requestId?: string;
 };
 
 export type TerminalOrderResponse = {
   ok: boolean;
   handoffId?: string;
+  planId?: string;
+  approvalState?: string;
   riskDecision?: string;
   message?: string;
 };
@@ -86,6 +90,8 @@ export type BrokerOrder = {
   filledQty?: number;
   filledAvgPrice?: number;
   price?: number;
+  orderType?: 'market' | 'limit' | 'stop';
+  requestId?: string;
   status?: string;
   submittedAt?: string;
   updatedAt?: string;
@@ -525,6 +531,8 @@ export type ExecutionPlanDetailResponse = {
 
 export type ExecutionWorkbenchResponse = {
   ok: boolean;
+  plans?: ExecutionPlanRecord[];
+  runtimeEvents?: ExecutionRuntimeEvent[];
   asOf: string;
   summary: {
     totalPlans: number;
@@ -739,6 +747,9 @@ export type StrategyExecutionOrder = {
   qty: number;
   weight: number;
   rationale: string;
+  orderType?: 'market' | 'limit' | 'stop';
+  price?: number;
+  clientOrderId?: string;
 };
 
 export type StrategyExecutionRequest = {
@@ -1795,12 +1806,15 @@ export type TradingSystemContextValue = {
   refreshSession: () => Promise<OperatorSession | null>;
   refreshData: () => Promise<void>;
   actionGuardNotice: { permission: string; action: string } | null;
+  liveIntentApprovalError: string;
+  liveIntentApprovalBusyId: string;
+  resolvedLiveIntentRequestIds: string[];
   clearActionGuardNotice: () => void;
   setMode: (mode: TradingState['mode']) => void;
   updateToggle: (key: keyof TradingState['toggles'], value: boolean) => void;
   cancelLiveOrder: (orderId: string) => Promise<void>;
-  approveLiveIntent: (clientOrderId: string) => void;
-  rejectLiveIntent: (clientOrderId: string) => void;
+  approveLiveIntent: (clientOrderId: string) => void | Promise<void>;
+  rejectLiveIntent: (clientOrderId: string) => void | Promise<void>;
 };
 
 export type ResearchHypothesis = {

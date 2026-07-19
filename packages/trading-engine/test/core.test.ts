@@ -7,6 +7,27 @@ import {
   createAccount,
   createTickerState,
 } from '../src/core/shared.ts';
+import { buildRemoteBuyIntent } from '../src/execution/index.ts';
+
+describe('remote intent identity', () => {
+  it('uses a request id that does not repeat when local order sequences restart', () => {
+    const createState = () => ({
+      orderSeq: 1,
+      approvalQueue: [],
+      pendingLiveIntents: [],
+      accounts: { live: { orders: [] } },
+    });
+    const account = { nav: 10_000, buyingPower: 10_000 };
+    const stock = { symbol: 'AAPL', price: 100 };
+
+    const first = buildRemoteBuyIntent(createState(), account, stock, 0.1, 'test');
+    const afterReload = buildRemoteBuyIntent(createState(), account, stock, 0.1, 'test');
+
+    assert.equal(first.clientOrderId, afterReload.clientOrderId);
+    assert.match(first.requestId, /^intent-[0-9a-f-]{36}$/);
+    assert.notEqual(first.requestId, afterReload.requestId);
+  });
+});
 
 describe('createAccount', () => {
   it('creates account with correct initial values', () => {

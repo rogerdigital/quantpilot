@@ -1,6 +1,12 @@
 import { writeForbiddenJson } from '../../../modules/auth/permission-catalog.js';
 import { hasPermission } from '../../../modules/auth/service.js';
-import { appendExecutionHandoff, assessExecutionCandidate, getStrategy } from '../core-data.js';
+import {
+  appendExecutionHandoff,
+  assessExecutionCandidate,
+  findExecutionPlanByRequestId,
+  getStrategy,
+  materializeExecutionPlan,
+} from '../core-data.js';
 import type { GatewayRouteContext } from '../types.js';
 
 interface TradingOrderBody {
@@ -10,7 +16,12 @@ interface TradingOrderBody {
   qty: number;
   price?: number;
   source?: string;
+  mode?: string;
+  requestId?: string;
 }
+
+const symbolPattern = /^[A-Z][A-Z0-9.-]{0,9}$/;
+const requestIdPattern = /^[A-Za-z0-9_-]{1,96}$/;
 
 function buildAdhocStrategy(symbol: string, side: string) {
   return {
@@ -31,6 +42,7 @@ export async function handleTradingRoutes({
   res,
   readJsonBody,
   writeJson,
+  userAccount,
 }: GatewayRouteContext) {
   if (req.method !== 'POST' || reqUrl.pathname !== '/api/trading/orders') {
     return false;
@@ -42,13 +54,21 @@ export async function handleTradingRoutes({
   }
 
   const body = (await readJsonBody(req)) as TradingOrderBody | null;
-  const { symbol, side, orderType, qty, price, source } = body || ({} as TradingOrderBody);
+  const { symbol, side, orderType, qty, price, source, mode, requestId } =
+    body || ({} as TradingOrderBody);
   const hasPrice = Boolean(body && Object.hasOwn(body, 'price'));
+  const normalizedSymbol = typeof symbol === 'string' ? symbol.trim().toUpperCase() : '';
+  const normalizedSide = typeof side === 'string' ? side.toLowerCase() : '';
+  const normalizedOrderType = typeof orderType === 'string' ? orderType.toLowerCase() : '';
+  const normalizedMode = mode === undefined ? 'paper' : String(mode).toLowerCase();
 
   if (
-    !symbol ||
-    !side ||
-    !orderType ||
+    !symbolPattern.test(normalizedSymbol) ||
+    !['buy', 'sell'].includes(normalizedSide) ||
+    !['market', 'limit', 'stop'].includes(normalizedOrderType) ||
+    !['paper', 'live'].includes(normalizedMode) ||
+    (requestId !== undefined &&
+      (typeof requestId !== 'string' || !requestIdPattern.test(requestId))) ||
     typeof qty !== 'number' ||
     !Number.isFinite(qty) ||
     qty <= 0
@@ -62,7 +82,7 @@ export async function handleTradingRoutes({
 
   if (
     (hasPrice && (typeof price !== 'number' || !Number.isFinite(price) || price <= 0)) ||
-    ((orderType === 'limit' || orderType === 'stop') && !hasPrice)
+    ((normalizedOrderType === 'limit' || normalizedOrderType === 'stop') && !hasPrice)
   ) {
     writeJson(res, 400, {
       ok: false,
@@ -72,19 +92,53 @@ export async function handleTradingRoutes({
   }
 
   const validatedPrice = hasPrice ? (price as number) : null;
+  const requestFingerprint = JSON.stringify({
+    symbol: normalizedSymbol,
+    side: normalizedSide,
+    orderType: normalizedOrderType,
+    qty,
+    price: validatedPrice,
+    mode: normalizedMode,
+  });
+  const requestScope =
+    userAccount && typeof userAccount === 'object' && 'id' in userAccount
+      ? String((userAccount as { id: unknown }).id)
+      : 'local-operator';
+  if (requestId) {
+    const existingPlan = findExecutionPlanByRequestId(requestScope, requestId);
+    if (existingPlan) {
+      if (existingPlan.metadata.requestFingerprint !== requestFingerprint) {
+        writeJson(res, 409, {
+          ok: false,
+          code: 'TRADING_REQUEST_ID_REUSED',
+          message: 'The trading request id is already bound to a different order.',
+        });
+        return true;
+      }
+      writeJson(res, 200, {
+        ok: true,
+        handoffId: existingPlan.handoffId,
+        planId: existingPlan.id,
+        riskDecision: existingPlan.riskStatus === 'approved' ? 'pass' : 'blocked',
+        approvalState: existingPlan.approvalState,
+        message: String(existingPlan.metadata.riskMessage || existingPlan.summary),
+      });
+      return true;
+    }
+  }
 
-  const strategyId = `terminal-${symbol.toLowerCase()}-${side}`;
+  const strategyId = `terminal-${normalizedSymbol.toLowerCase()}-${normalizedSide}`;
   const strategyDetail = getStrategy(strategyId);
   const strategy = (
     strategyDetail.ok && strategyDetail.strategy
       ? strategyDetail.strategy
-      : buildAdhocStrategy(symbol, side)
+      : buildAdhocStrategy(normalizedSymbol, normalizedSide)
   ) as ReturnType<typeof buildAdhocStrategy>;
   const capital = validatedPrice === null ? qty * 100 : qty * validatedPrice;
   const candidate = {
     strategyId: strategy.id,
     strategyName: strategy.name,
-    mode: 'paper',
+    mode: normalizedMode,
     capital,
     status: strategy.status,
     metrics: {
@@ -95,20 +149,21 @@ export async function handleTradingRoutes({
     },
     orders: [
       {
-        symbol,
-        side: side.toUpperCase(),
+        symbol: normalizedSymbol,
+        side: normalizedSide.toUpperCase(),
         weight: 1.0,
         qty,
         price: validatedPrice,
-        orderType,
-        rationale: `Terminal ${side} order from trading desk`,
+        orderType: normalizedOrderType,
+        rationale: `Terminal ${normalizedSide} order from trading desk`,
       },
     ],
-    summary: `Terminal ${side.toUpperCase()} ${qty} ${symbol}${validatedPrice === null ? '' : ` @ $${validatedPrice}`} (${orderType})`,
+    summary: `Terminal ${normalizedSide.toUpperCase()} ${qty} ${normalizedSymbol}${validatedPrice === null ? '' : ` @ $${validatedPrice}`} (${normalizedOrderType})`,
     metadata: {
       family: strategy.family,
       requestedBy: 'terminal',
       source: source || 'trading-terminal',
+      ...(requestId ? { requestId, requestScope, requestFingerprint } : {}),
     },
   };
   const riskAssessment = assessExecutionCandidate(candidate);
@@ -126,14 +181,17 @@ export async function handleTradingRoutes({
     ...candidate,
     riskStatus: riskAssessment.riskStatus,
     approvalState: riskAssessment.approvalState,
+    metadata: { ...candidate.metadata, riskMessage: riskAssessment.summary },
     createdAt: new Date().toISOString(),
   });
+  const plan = materializeExecutionPlan(handoff);
 
   writeJson(res, 200, {
     ok: true,
     handoffId: handoff.id,
+    planId: plan.id,
     riskDecision: riskAssessment.riskStatus,
-    approvalState: riskAssessment.approvalState,
+    approvalState: plan.approvalState,
     message: riskAssessment.summary,
   });
 

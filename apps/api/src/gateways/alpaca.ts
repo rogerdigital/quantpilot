@@ -27,11 +27,11 @@ import {
   handleSnapshots,
   handleUnifiedBrokerCancel,
   handleUnifiedBrokerState,
-  handleUnifiedBrokerSubmit,
   readJsonBody,
   writeJson,
 } from './alpaca-client.js';
 import { createGatewayConfig } from './alpaca-config.js';
+import { submitBrokerOrders } from './broker-orders.js';
 
 export {
   executeBrokerCycle,
@@ -57,6 +57,9 @@ export function createGatewayHandler(options: Record<string, unknown> = {}) {
     getMarketSnapshot:
       (options.getMarketSnapshot as (payload: unknown) => unknown) ||
       ((payload) => getMarketSnapshot(config, payload as Parameters<typeof getMarketSnapshot>[1])),
+    submitBrokerOrders:
+      (options.submitBrokerOrders as GatewayRouteContext['gatewayDependencies']['submitBrokerOrders']) ||
+      ((orders) => submitBrokerOrders(config, orders)),
   };
   return async function gatewayHandler(
     req: import('node:http').IncomingMessage,
@@ -188,7 +191,10 @@ export function createGatewayHandler(options: Record<string, unknown> = {}) {
         return;
       }
       if (req.method === 'POST' && reqUrl.pathname === '/api/broker/orders') {
-        await handleUnifiedBrokerSubmit(config, req, res);
+        writeJson(res, 409, {
+          code: 'EXECUTION_PLAN_REQUIRED',
+          message: 'Broker orders must be submitted from an approved server execution plan.',
+        });
         return;
       }
       if (req.method === 'GET' && reqUrl.pathname === '/api/broker/state') {

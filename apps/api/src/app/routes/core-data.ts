@@ -16,6 +16,7 @@ import {
   DEFAULT_ENGINE_CONFIG,
   STOCK_UNIVERSE,
 } from '../../../../../packages/trading-engine/src/core/constants.js';
+import type { BrokerSubmissionResult } from '../../gateways/broker-orders.js';
 import { getKillSwitch, getRiskParameters } from '../../modules/risk/risk-state.js';
 
 const now = () => new Date().toISOString();
@@ -505,6 +506,71 @@ export function listExecutionPlans() {
   return executionPlans;
 }
 
+export function findExecutionPlanByRequestId(requestScope: string, requestId: string) {
+  return (
+    executionPlans.find(
+      (plan) => plan.metadata.requestScope === requestScope && plan.metadata.requestId === requestId
+    ) || null
+  );
+}
+
+export function materializeExecutionPlan(handoff: AnyRecord) {
+  const createdAt = now();
+  const plan: ExecutionPlanRecord = {
+    id: `${String(handoff.id).replace(/^handoff-/, 'plan-')}-${randomUUID().slice(0, 8)}`,
+    workflowRunId: '',
+    handoffId: String(handoff.id),
+    executionRunId: '',
+    strategyId: String(handoff.strategyId),
+    strategyName: String(handoff.strategyName),
+    mode: handoff.mode === 'live' ? 'live' : 'paper',
+    status: 'ready',
+    lifecycleStatus: 'awaiting_approval',
+    approvalState: 'required',
+    riskStatus: handoff.riskStatus === 'pass' ? 'approved' : 'blocked',
+    summary: String(handoff.summary || 'Execution plan'),
+    capital: Number(handoff.capital),
+    orderCount: Array.isArray(handoff.orders) ? handoff.orders.length : 0,
+    orders: Array.isArray(handoff.orders)
+      ? handoff.orders.map((order: AnyRecord) => ({
+          symbol: String(order.symbol).toUpperCase(),
+          side: String(order.side).toUpperCase() === 'SELL' ? ('SELL' as const) : ('BUY' as const),
+          qty: Number(order.qty),
+          weight: Number(order.weight ?? 1),
+          rationale: String(order.rationale || 'Server materialized execution order.'),
+          orderType: ['limit', 'stop'].includes(String(order.orderType))
+            ? (order.orderType as 'limit' | 'stop')
+            : 'market',
+          ...(['limit', 'stop'].includes(String(order.orderType))
+            ? { price: Number(order.price) }
+            : {}),
+          clientOrderId: `qp-${randomUUID()}`,
+        }))
+      : [],
+    metadata: {
+      source:
+        typeof handoff.metadata?.source === 'string' ? handoff.metadata.source : 'trading-handoff',
+      ...(typeof handoff.metadata?.requestId === 'string'
+        ? { requestId: handoff.metadata.requestId }
+        : {}),
+      ...(typeof handoff.metadata?.requestScope === 'string'
+        ? { requestScope: handoff.metadata.requestScope }
+        : {}),
+      ...(typeof handoff.metadata?.requestFingerprint === 'string'
+        ? { requestFingerprint: handoff.metadata.requestFingerprint }
+        : {}),
+      ...(typeof handoff.metadata?.riskMessage === 'string'
+        ? { riskMessage: handoff.metadata.riskMessage }
+        : {}),
+    },
+    createdAt,
+    updatedAt: createdAt,
+  };
+  executionPlans.unshift(plan);
+  handoff.handoffStatus = 'converted';
+  return plan;
+}
+
 export function getExecutionPlan(planId: string) {
   const plan = executionPlans.find((item) => item.id === planId);
   if (!plan) return null;
@@ -555,7 +621,19 @@ export function applyExecutionAction(
   const before = executionState(current);
   const result = updateExecutionPlan(planId, {
     ...executionTransitions[action],
-    metadata,
+    metadata: {
+      ...current.metadata,
+      ...metadata,
+      ...(typeof current.metadata.requestId === 'string'
+        ? { requestId: current.metadata.requestId }
+        : {}),
+      ...(typeof current.metadata.requestScope === 'string'
+        ? { requestScope: current.metadata.requestScope }
+        : {}),
+      ...(typeof current.metadata.requestFingerprint === 'string'
+        ? { requestFingerprint: current.metadata.requestFingerprint }
+        : {}),
+    },
   });
   if (!result.ok) return result;
 
@@ -569,6 +647,144 @@ export function applyExecutionAction(
     createdAt,
   });
   return result;
+}
+
+export function validateExecutionPlanApproval(planId: string) {
+  const plan = executionPlans.find((item) => item.id === planId);
+  if (!plan) return { ok: false as const, status: 404, message: 'execution plan not found' };
+  if (plan.riskStatus !== 'approved') {
+    return {
+      ok: false as const,
+      status: 409,
+      code: 'EXECUTION_RISK_APPROVAL_REQUIRED',
+      message: 'Execution plan has not passed server risk approval.',
+      plan,
+    };
+  }
+  if (plan.status !== 'ready' || plan.lifecycleStatus !== 'awaiting_approval') {
+    return {
+      ok: false as const,
+      status: 409,
+      code: 'EXECUTION_PLAN_NOT_ACTIONABLE',
+      message: 'Execution plan is not awaiting operator approval.',
+      plan,
+    };
+  }
+  return { ok: true as const, plan };
+}
+
+export function reserveExecutionPlanApproval(planId: string) {
+  const approval = validateExecutionPlanApproval(planId);
+  if (!approval.ok) return approval;
+  approval.plan.lifecycleStatus = 'routing';
+  approval.plan.updatedAt = now();
+  return approval;
+}
+
+export function recordExecutionApprovalResult(
+  planId: string,
+  adapter: string,
+  result: BrokerSubmissionResult,
+  metadata: Record<string, unknown> = {}
+) {
+  const plan = executionPlans.find((item) => item.id === planId);
+  if (!plan) return { ok: false as const, message: 'execution plan not found' };
+  const before = {
+    ...executionState(plan),
+    lifecycleStatus:
+      plan.lifecycleStatus === 'routing' ? ('awaiting_approval' as const) : plan.lifecycleStatus,
+  };
+  if (result.ok) {
+    Object.assign(plan, {
+      status: 'ready',
+      approvalState: 'not_required',
+      lifecycleStatus: 'submitted',
+      metadata: { ...plan.metadata, ...metadata },
+      updatedAt: now(),
+    });
+  } else if (result.orders.length > 0 || result.uncertain) {
+    Object.assign(plan, {
+      status: 'blocked',
+      approvalState: 'required',
+      lifecycleStatus: 'failed',
+      metadata: { ...plan.metadata, ...metadata },
+      updatedAt: now(),
+    });
+  } else {
+    Object.assign(plan, {
+      status: 'ready',
+      approvalState: 'required',
+      lifecycleStatus: 'awaiting_approval',
+      metadata: { ...plan.metadata, ...metadata },
+      updatedAt: now(),
+    });
+  }
+  const createdAt = now();
+  const runtimeEvent = {
+    id: `runtime-${randomUUID()}`,
+    executionPlanId: plan.id,
+    type: result.ok ? 'approve' : 'broker_submission_failed',
+    brokerAdapter: adapter,
+    before,
+    after: executionState(plan),
+    submittedOrderCount: result.orders.length,
+    rejectedOrderCount: result.rejectedOrders.length,
+    message: result.message,
+    createdAt,
+  };
+  runtimeEvents.unshift(runtimeEvent);
+  for (const order of [...result.orders, ...result.rejectedOrders]) {
+    brokerEvents.unshift({
+      id: `broker-event-${randomUUID()}`,
+      executionPlanId: plan.id,
+      executionRunId: plan.executionRunId,
+      brokerOrderId: order.id || '',
+      symbol: order.symbol,
+      eventType: result.orders.includes(order) ? 'acknowledged' : 'rejected',
+      status: order.status || (result.ok ? 'acknowledged' : 'rejected'),
+      filledQty: order.filledQty || 0,
+      avgFillPrice: order.filledAvgPrice || null,
+      source: order.source || adapter,
+      actor: 'operator',
+      headline: result.ok ? 'Broker acknowledged order' : 'Broker rejected order',
+      message: order.tag || result.message,
+      metadata: { clientOrderId: order.clientOrderId || '' },
+      createdAt,
+    });
+  }
+  const snapshot: BrokerAccountSnapshotRecord = {
+    id: `snapshot-${randomUUID()}`,
+    cycleId: '',
+    cycle: runtimeEvents.length,
+    executionPlanId: plan.id,
+    executionRunId: plan.executionRunId,
+    provider: adapter,
+    connected: result.snapshot.connected,
+    account: result.snapshot.account,
+    positions: result.snapshot.positions,
+    orders: result.snapshot.orders,
+    message: result.snapshot.message,
+    createdAt,
+  };
+  accountSnapshots.unshift(snapshot);
+  return {
+    ok: result.ok,
+    plan,
+    brokerResult: {
+      adapter,
+      status: result.status,
+      code: result.code,
+      uncertain: Boolean(result.uncertain),
+      connected: result.snapshot.connected,
+      message: result.message,
+      submittedOrderCount: result.orders.length,
+      rejectedOrderCount: result.rejectedOrders.length,
+      orders: result.orders,
+      rejectedOrders: result.rejectedOrders,
+    },
+    runtimeEvent,
+    snapshot,
+  };
 }
 
 export function bulkUpdateExecutionPlans(payload: AnyRecord = {}) {

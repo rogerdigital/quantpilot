@@ -1,4 +1,8 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import type {
+  BrokerSubmissionResult,
+  ServerOwnedBrokerOrder,
+} from '../../gateways/broker-orders.js';
 
 export type GatewayJsonWriter = (res: ServerResponse, statusCode: number, payload: unknown) => void;
 
@@ -15,6 +19,7 @@ export type GatewayRouteContext = {
     getBrokerHealth?: (...args: never[]) => unknown;
     executeBrokerCycle?: (payload: unknown) => unknown;
     getMarketSnapshot?: (payload: unknown) => unknown;
+    submitBrokerOrders?: (orders: ServerOwnedBrokerOrder[]) => Promise<BrokerSubmissionResult>;
   };
   userAccount: unknown;
 };

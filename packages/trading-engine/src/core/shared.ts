@@ -181,6 +181,7 @@ export function createOrderRecord(
     updatedAt: extra.updatedAt || now,
     cancelable: extra.cancelable || false,
     source: extra.source || 'local',
+    ...(typeof extra.requestId === 'string' ? { requestId: extra.requestId } : {}),
     tag,
   };
 }

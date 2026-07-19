@@ -11,6 +11,7 @@ function createRemoteIntent(
 ) {
   const seq = state.orderSeq;
   const clientOrderId = `sandbox-live-${String(side).toLowerCase()}-${symbol}-${seq}`;
+  const requestId = `intent-${globalThis.crypto.randomUUID()}`;
   return createOrderRecord(state, 'live', side, symbol, qty, price, 'pending_submit', tag, {
     id: `intent-${clientOrderId}`,
     clientOrderId,
@@ -18,6 +19,7 @@ function createRemoteIntent(
     filledAvgPrice: 0,
     cancelable: false,
     source: 'intent',
+    requestId,
   });
 }
 

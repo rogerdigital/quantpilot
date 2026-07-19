@@ -281,6 +281,35 @@ test('execution assessment blocks invalid notionals', () => {
   }
 });
 
+test('simulated approval advances the plan locally without a remote broker call', async () => {
+  let brokerCalls = 0;
+  const simulatedHandler = createGatewayHandler({
+    tradingMode: 'simulated',
+    brokerAdapter: 'simulated',
+    submitBrokerOrders: async () => {
+      brokerCalls += 1;
+      throw new Error('simulated execution must stay local');
+    },
+  });
+  const created = await invokeGatewayRoute(simulatedHandler, {
+    method: 'POST',
+    path: '/api/v1/trading/orders',
+    body: { symbol: 'IBM', side: 'buy', orderType: 'market', qty: 1 },
+  });
+  const approved = await invokeGatewayRoute(simulatedHandler, {
+    method: 'POST',
+    path: `/api/v1/execution/plans/${created.json.planId}/approve`,
+    body: {},
+  });
+  assert.equal(approved.statusCode, 200);
+  assert.equal(approved.json.plan.lifecycleStatus, 'submitted');
+  assert.equal(approved.json.brokerResult.adapter, 'simulated');
+  assert.equal(approved.json.brokerResult.submittedOrderCount, 1);
+  assert.equal(approved.json.snapshot.connected, false);
+  assert.equal(approved.json.snapshot.account, null);
+  assert.equal(brokerCalls, 0);
+});
+
 test('execution actions apply explicit state transitions and record action events', async () => {
   const planId = 'plan-momentum-core';
   const cases = [
@@ -289,7 +318,7 @@ test('execution actions apply explicit state transitions and record action event
       expected: {
         status: 'ready',
         approvalState: 'not_required',
-        lifecycleStatus: 'routing',
+        lifecycleStatus: 'submitted',
       },
     },
     {
