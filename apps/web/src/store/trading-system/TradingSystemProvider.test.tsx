@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
-import type { OperatorSession } from '@shared-types/trading.ts';
-import { render, screen, waitFor } from '@testing-library/react';
+import type { BrokerOrder, OperatorSession } from '@shared-types/trading.ts';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { markCycleFailed } from './core/lifecycle.ts';
 import { createInitialState } from './core/state.ts';
@@ -13,13 +13,37 @@ import { TradingSystemProvider, useTradingSystem } from './TradingSystemProvider
 
 const mockFetchOperatorSession = vi.fn();
 const mockReportOperatorAction = vi.fn();
+const mockApproveExecutionPlan = vi.fn();
+const mockFetchExecutionPlanDetail = vi.fn();
+const mockSubmitTerminalOrder = vi.fn();
 const mockGetQuotePatch = vi.fn();
 const mockSyncState = vi.fn();
+const mockProviderState = vi.hoisted(() => ({
+  initialApprovalQueue: [] as BrokerOrder[],
+}));
 
 vi.mock('../../app/api/controlPlane.ts', () => ({
+  approveExecutionPlan: (...args: unknown[]) => mockApproveExecutionPlan(...args),
+  fetchExecutionPlanDetail: (...args: unknown[]) => mockFetchExecutionPlanDetail(...args),
   fetchOperatorSession: (...args: unknown[]) => mockFetchOperatorSession(...args),
   reportOperatorAction: (...args: unknown[]) => mockReportOperatorAction(...args),
 }));
+
+vi.mock('../../modules/console/trading.service.ts', () => ({
+  submitTerminalOrder: (...args: unknown[]) => mockSubmitTerminalOrder(...args),
+}));
+
+vi.mock('./core.ts', async () => {
+  const actual = await vi.importActual<typeof import('./core.ts')>('./core.ts');
+  return {
+    ...actual,
+    createInitialState: (...args: Parameters<typeof actual.createInitialState>) => {
+      const state = actual.createInitialState(...args);
+      state.approvalQueue = mockProviderState.initialApprovalQueue.map((order) => ({ ...order }));
+      return state;
+    },
+  };
+});
 
 vi.mock('../../app/config/runtime.ts', () => ({
   runtimeConfig: {
@@ -94,6 +118,10 @@ describe('TradingSystemProvider', () => {
     vi.clearAllMocks();
     mockFetchOperatorSession.mockResolvedValue(null);
     mockReportOperatorAction.mockResolvedValue({ ok: true });
+    mockApproveExecutionPlan.mockReset();
+    mockFetchExecutionPlanDetail.mockReset();
+    mockSubmitTerminalOrder.mockReset();
+    mockProviderState.initialApprovalQueue = [];
     mockGetQuotePatch.mockResolvedValue({
       connected: true,
       fallback: false,
@@ -305,6 +333,205 @@ describe('TradingSystemProvider', () => {
         },
       });
       expect(session.user.permissions).toEqual(['strategy:write']);
+    });
+  });
+
+  describe('live intent approval', () => {
+    function ApprovalProbe() {
+      const {
+        state,
+        hasPermission,
+        approveLiveIntent,
+        rejectLiveIntent,
+        liveIntentApprovalError,
+        resolvedLiveIntentRequestIds,
+      } = useTradingSystem();
+      const order = state.approvalQueue[0];
+      return (
+        <div>
+          <span data-testid="approval-permission">
+            {String(hasPermission('execution:approve'))}
+          </span>
+          <span data-testid="approval-count">{state.approvalQueue.length}</span>
+          <span data-testid="pending-count">{state.pendingLiveIntents.length}</span>
+          <span data-testid="resolved-ids">{resolvedLiveIntentRequestIds.join(',')}</span>
+          <span role="alert">{liveIntentApprovalError}</span>
+          <button type="button" onClick={() => approveLiveIntent(order?.clientOrderId || '')}>
+            Approve intent
+          </button>
+          <button type="button" onClick={() => rejectLiveIntent(order?.clientOrderId || '')}>
+            Reject intent
+          </button>
+        </div>
+      );
+    }
+
+    function seedApprovalQueue() {
+      mockProviderState.initialApprovalQueue = [
+        {
+          id: 'intent-1',
+          clientOrderId: 'local-intent-1',
+          requestId: 'intent-11111111-1111-4111-8111-111111111111',
+          symbol: 'AAPL',
+          side: 'BUY',
+          qty: 10,
+          price: 210,
+          status: 'pending_submit',
+          source: 'intent',
+        },
+      ];
+    }
+
+    it('creates and approves a server plan before removing a local intent', async () => {
+      seedApprovalQueue();
+      mockFetchOperatorSession.mockResolvedValue(makeSession());
+      mockSubmitTerminalOrder.mockResolvedValue({
+        ok: true,
+        handoffId: 'handoff-1',
+        planId: 'plan-1',
+      });
+      mockApproveExecutionPlan.mockResolvedValue({ ok: true });
+
+      render(
+        <TradingSystemProvider>
+          <ApprovalProbe />
+        </TradingSystemProvider>
+      );
+      await waitFor(() =>
+        expect(screen.getByTestId('approval-permission')).toHaveTextContent('true')
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Approve intent' }));
+
+      await waitFor(() => expect(screen.getByTestId('approval-count')).toHaveTextContent('0'));
+      expect(screen.getByTestId('pending-count')).toHaveTextContent('0');
+      expect(screen.getByTestId('resolved-ids')).toHaveTextContent(
+        'intent-11111111-1111-4111-8111-111111111111'
+      );
+      expect(mockSubmitTerminalOrder).toHaveBeenCalledWith({
+        symbol: 'AAPL',
+        side: 'buy',
+        orderType: 'limit',
+        qty: 10,
+        price: 210,
+        source: 'live-intent',
+        mode: 'live',
+        requestId: 'intent-11111111-1111-4111-8111-111111111111',
+      });
+      expect(mockApproveExecutionPlan).toHaveBeenCalledWith('plan-1', {
+        actor: 'control-plane',
+        reason: 'local_intent_approved',
+      });
+    });
+
+    it('keeps a failed local intent and retries the existing server plan', async () => {
+      seedApprovalQueue();
+      mockFetchOperatorSession.mockResolvedValue(makeSession());
+      mockSubmitTerminalOrder.mockResolvedValue({
+        ok: true,
+        handoffId: 'handoff-1',
+        planId: 'plan-1',
+      });
+      mockApproveExecutionPlan.mockRejectedValueOnce(new Error('Broker unavailable'));
+      mockFetchExecutionPlanDetail.mockResolvedValue({
+        plan: { id: 'plan-1', lifecycleStatus: 'awaiting_approval' },
+      });
+
+      render(
+        <TradingSystemProvider>
+          <ApprovalProbe />
+        </TradingSystemProvider>
+      );
+      await waitFor(() =>
+        expect(screen.getByTestId('approval-permission')).toHaveTextContent('true')
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Approve intent' }));
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('Broker unavailable');
+      expect(screen.getByTestId('approval-count')).toHaveTextContent('1');
+      expect(screen.getByTestId('pending-count')).toHaveTextContent('0');
+
+      mockApproveExecutionPlan.mockResolvedValueOnce({ ok: true });
+      fireEvent.click(screen.getByRole('button', { name: 'Approve intent' }));
+
+      await waitFor(() => expect(screen.getByTestId('approval-count')).toHaveTextContent('0'));
+      expect(mockSubmitTerminalOrder).toHaveBeenCalledTimes(1);
+      expect(mockApproveExecutionPlan).toHaveBeenCalledTimes(2);
+      expect(mockFetchExecutionPlanDetail).toHaveBeenCalledWith('plan-1');
+    });
+
+    it('does not pretend to reject an intent after its server plan exists', async () => {
+      seedApprovalQueue();
+      mockFetchOperatorSession.mockResolvedValue(makeSession());
+      mockSubmitTerminalOrder.mockResolvedValue({
+        ok: true,
+        handoffId: 'handoff-1',
+        planId: 'plan-1',
+      });
+      mockApproveExecutionPlan.mockRejectedValueOnce(new Error('Broker unavailable'));
+      mockFetchExecutionPlanDetail.mockResolvedValue({
+        plan: { id: 'plan-1', lifecycleStatus: 'awaiting_approval' },
+      });
+
+      render(
+        <TradingSystemProvider>
+          <ApprovalProbe />
+        </TradingSystemProvider>
+      );
+      await waitFor(() =>
+        expect(screen.getByTestId('approval-permission')).toHaveTextContent('true')
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Approve intent' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('Broker unavailable');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Reject intent' }));
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('server execution plan');
+      expect(screen.getByTestId('approval-count')).toHaveTextContent('1');
+    });
+
+    it('clears a local intent when a lost approval response already submitted the plan', async () => {
+      seedApprovalQueue();
+      mockFetchOperatorSession.mockResolvedValue(makeSession());
+      mockSubmitTerminalOrder.mockResolvedValue({ ok: true, planId: 'plan-1' });
+      mockApproveExecutionPlan.mockRejectedValueOnce(new Error('Response lost'));
+      mockFetchExecutionPlanDetail.mockResolvedValue({
+        plan: { id: 'plan-1', lifecycleStatus: 'submitted' },
+      });
+
+      render(
+        <TradingSystemProvider>
+          <ApprovalProbe />
+        </TradingSystemProvider>
+      );
+      await waitFor(() =>
+        expect(screen.getByTestId('approval-permission')).toHaveTextContent('true')
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Approve intent' }));
+
+      await waitFor(() => expect(screen.getByTestId('approval-count')).toHaveTextContent('0'));
+      expect(screen.getByRole('alert')).toHaveTextContent('');
+    });
+
+    it('moves an uncertain failed plan out of the local drawer for execution review', async () => {
+      seedApprovalQueue();
+      mockFetchOperatorSession.mockResolvedValue(makeSession());
+      mockSubmitTerminalOrder.mockResolvedValue({ ok: true, planId: 'plan-1' });
+      mockApproveExecutionPlan.mockRejectedValueOnce(new Error('Submission uncertain'));
+      mockFetchExecutionPlanDetail.mockResolvedValue({
+        plan: { id: 'plan-1', lifecycleStatus: 'failed' },
+      });
+
+      render(
+        <TradingSystemProvider>
+          <ApprovalProbe />
+        </TradingSystemProvider>
+      );
+      await waitFor(() =>
+        expect(screen.getByTestId('approval-permission')).toHaveTextContent('true')
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Approve intent' }));
+
+      await waitFor(() => expect(screen.getByTestId('approval-count')).toHaveTextContent('0'));
     });
   });
 });

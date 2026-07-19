@@ -180,10 +180,11 @@ export function TradingPage() {
       });
 
       if (result.ok) {
+        const planReference = result.planId || result.handoffId;
         const msg =
           locale === 'zh'
-            ? `执行计划已创建 (${result.handoffId?.slice(-8)})，请在执行台审批`
-            : `Execution plan created (${result.handoffId?.slice(-8)}), review in Execution tab`;
+            ? `执行计划已创建 (${planReference?.slice(-8)})，请在执行台审批`
+            : `Execution plan created (${planReference?.slice(-8)}), review in Execution tab`;
         setSubmitFeedback({ ok: true, message: msg });
         setQty('');
         setLimitPrice('');
@@ -193,6 +194,16 @@ export function TradingPage() {
           message: result.message || (locale === 'zh' ? '提交失败' : 'Submission failed'),
         });
       }
+    } catch (error) {
+      setSubmitFeedback({
+        ok: false,
+        message:
+          error instanceof Error
+            ? error.message
+            : locale === 'zh'
+              ? '提交失败，请重试'
+              : 'Submission failed. Please retry.',
+      });
     } finally {
       submittingRef.current = false;
       setIsSubmitting(false);
@@ -549,7 +560,7 @@ export function TradingPage() {
           {submitFeedback && (
             <div
               id="trading-order-feedback"
-              role="status"
+              role={submitFeedback.ok ? 'status' : 'alert'}
               aria-live="polite"
               style={{
                 padding: '8px 10px',

@@ -577,7 +577,14 @@ export function Layout() {
   const location = useLocation();
   const navigate = useNavigate();
   const { locale } = useLocale();
-  const { state, approveLiveIntent, rejectLiveIntent } = useTradingSystem();
+  const {
+    state,
+    approveLiveIntent,
+    rejectLiveIntent,
+    liveIntentApprovalError,
+    liveIntentApprovalBusyId,
+    hasPermission,
+  } = useTradingSystem();
   const [collapsed, setCollapsed] = useState(() => {
     const stored = window.localStorage.getItem('quantpilot-sidebar-collapsed');
     if (stored !== null) return stored === 'true';
@@ -672,6 +679,9 @@ export function Layout() {
         queue={state.approvalQueue}
         onApprove={approveLiveIntent}
         onReject={rejectLiveIntent}
+        approvalError={liveIntentApprovalError}
+        approvalBusyId={liveIntentApprovalBusyId}
+        canReview={hasPermission('execution:approve')}
       />
     </div>
   );

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -12,12 +12,18 @@ import { RiskCommandSummary } from './risk/RiskPage.tsx';
 import { TradingPage } from './trading/TradingPage.tsx';
 
 const mockGoToSettings = vi.fn();
+const mockApproveExecutionPlan = vi.fn();
+const mockSubmitTerminalOrder = vi.fn();
+const mockRetryExecutionData = vi.fn();
+const mockUseExecutionConsoleData = vi.fn();
 let mockCycle = 1;
 let mockLastSyncAt = new Date().toISOString();
 let mockLastStatus = 'SUCCESS';
 let mockEngineStatus = 'LIVE EXECUTION';
 let mockMarketConnected = true;
 let mockBrokerConnected = true;
+let mockApprovalQueueHasIntent = true;
+let mockResolvedIntentIds: string[] = [];
 
 const stockStates = [
   {
@@ -77,7 +83,15 @@ vi.mock('../store/trading-system/TradingSystemProvider.tsx', () => ({
         paper: { ...accountState, nav: 120_000, exposure: 35.2 },
         live: { ...accountState, nav: 80_000, exposure: 28.4 },
       },
-      approvalQueue: [{ id: 'approval-1' }],
+      approvalQueue: mockApprovalQueueHasIntent
+        ? [
+            {
+              id: 'approval-1',
+              clientOrderId: 'local-intent-1',
+              requestId: 'intent-11111111-1111-4111-8111-111111111111',
+            },
+          ]
+        : [],
       activityLog: [{ id: 'activity-1', title: 'Risk scan completed' }],
       integrationStatus: {
         marketData: {
@@ -103,8 +117,23 @@ vi.mock('../store/trading-system/TradingSystemProvider.tsx', () => ({
     cancelLiveOrder: vi.fn(),
     hasPermission: () => true,
     actionGuardNotice: null,
+    resolvedLiveIntentRequestIds: mockResolvedIntentIds,
     refreshData: vi.fn(),
   }),
+}));
+
+vi.mock('../app/api/controlPlane.ts', async () => {
+  const actual = await vi.importActual<typeof import('../app/api/controlPlane.ts')>(
+    '../app/api/controlPlane.ts'
+  );
+  return {
+    ...actual,
+    approveExecutionPlan: (...args: unknown[]) => mockApproveExecutionPlan(...args),
+  };
+});
+
+vi.mock('../modules/console/useExecutionConsoleData.ts', () => ({
+  useExecutionConsoleData: (...args: unknown[]) => mockUseExecutionConsoleData(...args),
 }));
 
 vi.mock('../modules/console/console.i18n.tsx', async () => {
@@ -201,7 +230,7 @@ vi.mock('../components/charts/CandlestickChart.tsx', () => ({
 }));
 
 vi.mock('../modules/console/trading.service.ts', () => ({
-  submitTerminalOrder: vi.fn(),
+  submitTerminalOrder: (...args: unknown[]) => mockSubmitTerminalOrder(...args),
 }));
 
 describe('UI workflow polish', () => {
@@ -212,6 +241,18 @@ describe('UI workflow polish', () => {
     mockEngineStatus = 'LIVE EXECUTION';
     mockMarketConnected = true;
     mockBrokerConnected = true;
+    mockApprovalQueueHasIntent = true;
+    mockResolvedIntentIds = [];
+    mockApproveExecutionPlan.mockReset();
+    mockSubmitTerminalOrder.mockReset();
+    mockRetryExecutionData.mockReset();
+    mockUseExecutionConsoleData.mockReturnValue({
+      plans: [],
+      runtimeEvents: [],
+      loading: false,
+      error: '',
+      retry: mockRetryExecutionData,
+    });
   });
 
   it('renders one primary portfolio summary before secondary command details', () => {
@@ -383,6 +424,242 @@ describe('UI workflow polish', () => {
     expect(html).not.toMatch(
       /Workflow|Scheduler|Worker|Notification Center|Incident|Smart Router|Algo Orders/
     );
+  });
+
+  it('approves an awaiting server plan and refreshes the execution workbench', async () => {
+    mockUseExecutionConsoleData.mockReturnValue({
+      plans: [
+        {
+          id: 'plan-1',
+          strategyName: 'Terminal BUY AAPL',
+          lifecycleStatus: 'awaiting_approval',
+          riskStatus: 'approved',
+          approvalState: 'required',
+          summary: 'Terminal BUY 10 AAPL',
+          orders: [{ symbol: 'AAPL', side: 'BUY', qty: 10 }],
+        },
+      ],
+      runtimeEvents: [],
+      loading: false,
+      error: '',
+      retry: mockRetryExecutionData,
+    });
+    mockApproveExecutionPlan.mockResolvedValue({ ok: true });
+
+    render(
+      <MemoryRouter>
+        <ExecutionPage />
+      </MemoryRouter>
+    );
+    fireEvent.click(screen.getByRole('button', { name: '批准执行计划 AAPL' }));
+
+    await waitFor(() =>
+      expect(mockApproveExecutionPlan).toHaveBeenCalledWith('plan-1', {
+        actor: 'control-plane',
+        reason: 'operator_approved',
+      })
+    );
+    expect(mockRetryExecutionData).toHaveBeenCalledOnce();
+  });
+
+  it('keeps a server plan actionable when approval fails', async () => {
+    mockUseExecutionConsoleData.mockReturnValue({
+      plans: [
+        {
+          id: 'plan-1',
+          strategyName: 'Terminal BUY AAPL',
+          lifecycleStatus: 'awaiting_approval',
+          riskStatus: 'approved',
+          approvalState: 'required',
+          summary: 'Terminal BUY 10 AAPL',
+          orders: [{ symbol: 'AAPL', side: 'BUY', qty: 10 }],
+        },
+      ],
+      runtimeEvents: [],
+      loading: false,
+      error: '',
+      retry: mockRetryExecutionData,
+    });
+    mockApproveExecutionPlan.mockRejectedValue(new Error('Broker unavailable'));
+
+    render(
+      <MemoryRouter>
+        <ExecutionPage />
+      </MemoryRouter>
+    );
+    fireEvent.click(screen.getByRole('button', { name: '批准执行计划 AAPL' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Broker unavailable');
+    expect(screen.getByText(/Terminal BUY 10 AAPL/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '批准执行计划 AAPL' })).toBeEnabled();
+    expect(mockRetryExecutionData).toHaveBeenCalledOnce();
+  });
+
+  it('does not duplicate drawer-owned live intents in the server approval list', () => {
+    mockUseExecutionConsoleData.mockReturnValue({
+      plans: [
+        {
+          id: 'plan-live-intent',
+          strategyName: 'Live intent BUY AAPL',
+          lifecycleStatus: 'awaiting_approval',
+          riskStatus: 'approved',
+          approvalState: 'required',
+          summary: 'Live intent BUY 10 AAPL',
+          orders: [{ symbol: 'AAPL', side: 'BUY', qty: 10 }],
+          metadata: {
+            source: 'live-intent',
+            requestId: 'intent-11111111-1111-4111-8111-111111111111',
+          },
+        },
+      ],
+      runtimeEvents: [],
+      loading: false,
+      error: '',
+      retry: mockRetryExecutionData,
+    });
+
+    render(
+      <MemoryRouter>
+        <ExecutionPage />
+      </MemoryRouter>
+    );
+
+    expect(screen.queryByRole('button', { name: '批准执行计划 AAPL' })).not.toBeInTheDocument();
+    expect(screen.getByText('当前没有待审批执行计划。')).toBeInTheDocument();
+  });
+
+  it('shows failed live-intent plans as reconciliation work instead of approval actions', () => {
+    mockUseExecutionConsoleData.mockReturnValue({
+      plans: [
+        {
+          id: 'plan-live-intent-failed',
+          strategyName: 'Live intent BUY AAPL',
+          lifecycleStatus: 'failed',
+          riskStatus: 'approved',
+          approvalState: 'required',
+          summary: 'Live intent BUY 10 AAPL',
+          orders: [{ symbol: 'AAPL', side: 'BUY', qty: 10 }],
+          metadata: {
+            source: 'live-intent',
+            requestId: 'intent-11111111-1111-4111-8111-111111111111',
+          },
+        },
+      ],
+      runtimeEvents: [],
+      loading: false,
+      refreshing: false,
+      error: '',
+      retry: mockRetryExecutionData,
+    });
+
+    render(
+      <MemoryRouter>
+        <ExecutionPage />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByText(/需要对账.*failed/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '批准执行计划 AAPL' })).not.toBeInTheDocument();
+  });
+
+  it('keeps a just-resolved live intent hidden until the workbench refreshes', () => {
+    mockApprovalQueueHasIntent = false;
+    mockResolvedIntentIds = ['intent-11111111-1111-4111-8111-111111111111'];
+    mockUseExecutionConsoleData.mockReturnValue({
+      plans: [
+        {
+          id: 'plan-stale-awaiting',
+          strategyName: 'Live intent BUY AAPL',
+          lifecycleStatus: 'awaiting_approval',
+          riskStatus: 'approved',
+          approvalState: 'required',
+          summary: 'Live intent BUY 10 AAPL',
+          orders: [{ symbol: 'AAPL', side: 'BUY', qty: 10 }],
+          metadata: {
+            source: 'live-intent',
+            requestId: 'intent-11111111-1111-4111-8111-111111111111',
+          },
+        },
+      ],
+      runtimeEvents: [],
+      loading: false,
+      refreshing: true,
+      error: '',
+      retry: mockRetryExecutionData,
+    });
+
+    render(
+      <MemoryRouter>
+        <ExecutionPage />
+      </MemoryRouter>
+    );
+
+    expect(screen.queryByRole('button', { name: '批准执行计划 AAPL' })).not.toBeInTheDocument();
+  });
+
+  it('does not approve a stale plan when the workbench refresh is unavailable', () => {
+    mockUseExecutionConsoleData.mockReturnValue({
+      plans: [
+        {
+          id: 'plan-1',
+          strategyName: 'Terminal BUY AAPL',
+          lifecycleStatus: 'awaiting_approval',
+          riskStatus: 'approved',
+          approvalState: 'required',
+          summary: 'Terminal BUY 10 AAPL',
+          orders: [{ symbol: 'AAPL', side: 'BUY', qty: 10 }],
+          metadata: { source: 'trading-terminal' },
+        },
+      ],
+      runtimeEvents: [],
+      loading: false,
+      error: 'Workbench unavailable',
+      retry: mockRetryExecutionData,
+    });
+
+    render(
+      <MemoryRouter>
+        <ExecutionPage />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByRole('button', { name: '批准执行计划 AAPL' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '刷新执行计划' })).toBeEnabled();
+  });
+
+  it('reports the server plan id after submitting a terminal order', async () => {
+    mockSubmitTerminalOrder.mockResolvedValue({
+      ok: true,
+      handoffId: 'handoff-12345678',
+      planId: 'plan-87654321',
+    });
+    render(<TradingPage />);
+
+    fireEvent.change(screen.getByLabelText('限价'), { target: { value: '210' } });
+    fireEvent.change(screen.getByLabelText('数量 (股)'), { target: { value: '10' } });
+    fireEvent.click(screen.getByRole('button', { name: '买入' }));
+
+    expect(await screen.findByText(/执行计划已创建.*87654321/)).toBeInTheDocument();
+    expect(mockSubmitTerminalOrder).toHaveBeenCalledWith({
+      symbol: 'AAPL',
+      side: 'buy',
+      orderType: 'limit',
+      qty: 10,
+      price: 210,
+      source: 'trading-terminal',
+    });
+  });
+
+  it('shows a recoverable error when terminal order transport fails', async () => {
+    mockSubmitTerminalOrder.mockRejectedValue(new Error('Gateway unavailable'));
+    render(<TradingPage />);
+
+    fireEvent.change(screen.getByLabelText('限价'), { target: { value: '210' } });
+    fireEvent.change(screen.getByLabelText('数量 (股)'), { target: { value: '10' } });
+    fireEvent.click(screen.getByRole('button', { name: '买入' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Gateway unavailable');
+    expect(screen.getByRole('button', { name: '买入' })).toBeEnabled();
   });
 });
 

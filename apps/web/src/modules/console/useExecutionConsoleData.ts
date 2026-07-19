@@ -1,6 +1,6 @@
-import type { ExecutionRuntimeEvent } from '@shared-types/trading.ts';
+import type { ExecutionPlanRecord, ExecutionRuntimeEvent } from '@shared-types/trading.ts';
 import { useEffect, useRef, useState } from 'react';
-import { fetchExecutionRuntime } from '../../app/api/controlPlane.ts';
+import { fetchExecutionWorkbench } from '../../app/api/controlPlane.ts';
 
 export type OperatorActionItem = {
   id: string;
@@ -15,7 +15,9 @@ export type OperatorActionItem = {
 
 export function useExecutionConsoleData(refreshKey?: string | number) {
   const [runtimeEvents, setRuntimeEvents] = useState<ExecutionRuntimeEvent[]>([]);
+  const [plans, setPlans] = useState<ExecutionPlanRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [retryKey, setRetryKey] = useState(0);
   const hasLoadedRef = useRef(false);
@@ -23,21 +25,30 @@ export function useExecutionConsoleData(refreshKey?: string | number) {
   useEffect(() => {
     let active = true;
     setLoading(!hasLoadedRef.current);
+    setRefreshing(hasLoadedRef.current);
     setError('');
-    fetchExecutionRuntime()
-      .then((response) => {
+    fetchExecutionWorkbench()
+      .then((workbenchResponse) => {
         if (!active) return;
-        setRuntimeEvents(Array.isArray(response.events) ? response.events : []);
+        setRuntimeEvents(
+          Array.isArray(workbenchResponse.runtimeEvents) ? workbenchResponse.runtimeEvents : []
+        );
+        setPlans(Array.isArray(workbenchResponse.plans) ? workbenchResponse.plans : []);
         hasLoadedRef.current = true;
       })
       .catch((nextError) => {
         if (!active) return;
-        setRuntimeEvents([]);
-        hasLoadedRef.current = false;
+        if (!hasLoadedRef.current) {
+          setRuntimeEvents([]);
+          setPlans([]);
+        }
         setError(nextError instanceof Error ? nextError.message : 'unknown error');
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (active) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       });
     return () => {
       active = false;
@@ -46,8 +57,13 @@ export function useExecutionConsoleData(refreshKey?: string | number) {
 
   return {
     runtimeEvents,
+    plans,
     loading,
+    refreshing,
     error,
-    retry: () => setRetryKey((current) => current + 1),
+    retry: () => {
+      setRefreshing(true);
+      setRetryKey((current) => current + 1);
+    },
   };
 }

@@ -4,10 +4,16 @@ import type {
   TradingSystemContextValue,
 } from '@shared-types/trading.ts';
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { fetchOperatorSession, reportOperatorAction } from '../../app/api/controlPlane.ts';
+import {
+  approveExecutionPlan,
+  fetchExecutionPlanDetail,
+  fetchOperatorSession,
+  reportOperatorAction,
+} from '../../app/api/controlPlane.ts';
 import { runtimeConfig } from '../../app/config/runtime.ts';
 import { createBrokerProvider } from '../../app/providers/broker.ts';
 import { createMarketDataProvider } from '../../app/providers/marketData.ts';
+import { submitTerminalOrder } from '../../modules/console/trading.service.ts';
 import {
   APP_CONFIG,
   advanceState,
@@ -32,9 +38,15 @@ export function TradingSystemProvider({ children }: { children: React.ReactNode 
     permission: string;
     action: string;
   } | null>(null);
+  const [liveIntentApprovalError, setLiveIntentApprovalError] = useState('');
+  const [liveIntentApprovalBusyId, setLiveIntentApprovalBusyId] = useState('');
+  const [resolvedLiveIntentRequestIds, setResolvedLiveIntentRequestIds] = useState<string[]>([]);
   const stateRef = useRef(state);
   const busyRef = useRef(false);
   const timerRef = useRef<number | null>(null);
+  const liveIntentPlanIdsRef = useRef(new Map<string, string>());
+  const liveIntentRequestIdsRef = useRef(new Map<string, string>());
+  const liveIntentApprovalBusyRef = useRef(new Set<string>());
 
   const refreshSession = async () => {
     try {
@@ -180,68 +192,189 @@ export function TradingSystemProvider({ children }: { children: React.ReactNode 
     }
   };
 
-  const approveLiveIntent = (clientOrderId: string) => {
-    if (!hasPermission('execution:approve')) {
-      emitPermissionNotice('execution:approve', 'approve-live-intent');
-      return;
-    }
-    if (!clientOrderId) return;
-    setActionGuardNotice(null);
+  const finalizeLiveIntent = ({
+    clientOrderId,
+    order,
+    planId,
+    requestId,
+    requiresReview = false,
+  }: {
+    clientOrderId: string;
+    order: TradingState['approvalQueue'][number];
+    planId: string;
+    requestId: string;
+    requiresReview?: boolean;
+  }) => {
+    liveIntentRequestIdsRef.current.delete(clientOrderId);
+    setResolvedLiveIntentRequestIds((current) =>
+      current.includes(requestId) ? current : [...current, requestId]
+    );
     setState((current) => {
       const next = cloneState(current);
-      const order = next.approvalQueue.find((item) => item.clientOrderId === clientOrderId);
-      if (!order) return current;
       next.approvalQueue = next.approvalQueue.filter(
         (item) => item.clientOrderId !== clientOrderId
       );
-      next.pendingLiveIntents = [...next.pendingLiveIntents, order];
-      logEvent(
-        next,
-        'info',
-        `Approval granted ${order.symbol}`,
-        `${order.side} ${order.qty} shares moved to broker submission queue.`
+      next.pendingLiveIntents = next.pendingLiveIntents.filter(
+        (item) => item.clientOrderId !== clientOrderId
       );
+      next.controlPlane.lastSyncAt = new Date().toISOString();
+      const title = requiresReview
+        ? `Execution requires reconciliation ${order.symbol}`
+        : `Execution submitted ${order.symbol}`;
+      const detail = requiresReview
+        ? `${order.side} ${order.qty} shares moved to server plan ${planId} for reconciliation.`
+        : `${order.side} ${order.qty} shares approved through server plan ${planId}.`;
+      logEvent(next, requiresReview ? 'warn' : 'info', title, detail);
       reportOperatorAction({
-        type: 'approve-intent',
-        title: `Approval granted ${order.symbol}`,
-        detail: `${order.side} ${order.qty} shares moved to broker submission queue.`,
+        type: requiresReview ? 'execution-reconciliation-required' : 'approve-intent',
+        title,
+        detail,
         symbol: order.symbol,
+        ...(requiresReview ? { level: 'warn' } : {}),
       }).catch(() => null);
       stateRef.current = next;
       return next;
     });
   };
 
-  const rejectLiveIntent = (clientOrderId: string) => {
+  const approveLiveIntent = async (clientOrderId: string) => {
+    if (!hasPermission('execution:approve')) {
+      emitPermissionNotice('execution:approve', 'approve-live-intent');
+      return;
+    }
+    if (!clientOrderId || liveIntentApprovalBusyRef.current.has(clientOrderId)) return;
+    const order = stateRef.current.approvalQueue.find(
+      (item) => item.clientOrderId === clientOrderId
+    );
+    if (!order) return;
+    const requestId =
+      order.requestId ||
+      liveIntentRequestIdsRef.current.get(clientOrderId) ||
+      `intent-${globalThis.crypto.randomUUID()}`;
+    liveIntentRequestIdsRef.current.set(clientOrderId, requestId);
+    setActionGuardNotice(null);
+    setLiveIntentApprovalError('');
+    setLiveIntentApprovalBusyId(clientOrderId);
+    liveIntentApprovalBusyRef.current.add(clientOrderId);
+    try {
+      let planId = liveIntentPlanIdsRef.current.get(clientOrderId);
+      if (!planId) {
+        const orderType =
+          order.orderType ||
+          (Number.isFinite(order.price) && Number(order.price) > 0 ? 'limit' : 'market');
+        const result = await submitTerminalOrder({
+          symbol: order.symbol,
+          side: order.side.toUpperCase() === 'SELL' ? 'sell' : 'buy',
+          orderType,
+          qty: order.qty,
+          ...(orderType !== 'market' && order.price ? { price: order.price } : {}),
+          source: 'live-intent',
+          mode: 'live',
+          requestId,
+        });
+        if (!result.ok) {
+          throw new Error(result.message || 'Execution plan creation failed.');
+        }
+        if (!result.planId) {
+          throw new Error('Execution plan creation did not return a planId.');
+        }
+        planId = result.planId;
+        liveIntentPlanIdsRef.current.set(clientOrderId, planId);
+      }
+      await approveExecutionPlan(planId, {
+        actor: stateRef.current.controlPlane.operator || 'control-plane',
+        reason: 'local_intent_approved',
+      });
+      liveIntentPlanIdsRef.current.delete(clientOrderId);
+      finalizeLiveIntent({ clientOrderId, order, planId, requestId });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'unknown error';
+      const planId = liveIntentPlanIdsRef.current.get(clientOrderId);
+      if (planId) {
+        try {
+          const detail = await fetchExecutionPlanDetail(planId);
+          if (!detail.plan) throw new Error('Execution plan state is unavailable.');
+          const lifecycleStatus = detail.plan.lifecycleStatus;
+          if (
+            ['submitted', 'acknowledged', 'partial_fill', 'filled', 'cancelled'].includes(
+              lifecycleStatus
+            )
+          ) {
+            liveIntentPlanIdsRef.current.delete(clientOrderId);
+            finalizeLiveIntent({ clientOrderId, order, planId, requestId });
+            setLiveIntentApprovalError('');
+            return;
+          }
+          if (['failed', 'blocked', 'mismatch'].includes(lifecycleStatus)) {
+            liveIntentPlanIdsRef.current.delete(clientOrderId);
+            finalizeLiveIntent({
+              clientOrderId,
+              order,
+              planId,
+              requestId,
+              requiresReview: true,
+            });
+            setLiveIntentApprovalError('');
+            return;
+          }
+        } catch {
+          // Preserve the local intent when the server state cannot be confirmed.
+        }
+      }
+      setLiveIntentApprovalError(message);
+    } finally {
+      liveIntentApprovalBusyRef.current.delete(clientOrderId);
+      setLiveIntentApprovalBusyId('');
+    }
+  };
+
+  const rejectLiveIntent = async (clientOrderId: string) => {
     if (!hasPermission('execution:approve')) {
       emitPermissionNotice('execution:approve', 'reject-live-intent');
       return;
     }
-    if (!clientOrderId) return;
+    if (!clientOrderId || liveIntentApprovalBusyRef.current.has(clientOrderId)) return;
     setActionGuardNotice(null);
-    setState((current) => {
-      const next = cloneState(current);
-      const order = next.approvalQueue.find((item) => item.clientOrderId === clientOrderId);
-      if (!order) return current;
-      next.approvalQueue = next.approvalQueue.filter(
-        (item) => item.clientOrderId !== clientOrderId
-      );
-      logEvent(
-        next,
-        'info',
-        `Approval rejected ${order.symbol}`,
-        `${order.side} ${order.qty} shares were rejected before broker submission.`
-      );
-      reportOperatorAction({
-        type: 'reject-intent',
-        title: `Approval rejected ${order.symbol}`,
-        detail: `${order.side} ${order.qty} shares were rejected before broker submission.`,
-        symbol: order.symbol,
-        level: 'warn',
-      }).catch(() => null);
-      stateRef.current = next;
-      return next;
-    });
+    setLiveIntentApprovalError('');
+    setLiveIntentApprovalBusyId(clientOrderId);
+    liveIntentApprovalBusyRef.current.add(clientOrderId);
+    try {
+      const planId = liveIntentPlanIdsRef.current.get(clientOrderId);
+      if (planId) {
+        throw new Error(
+          'This intent already has a server execution plan. Retry approval or review its execution state.'
+        );
+      }
+      setState((current) => {
+        const next = cloneState(current);
+        const order = next.approvalQueue.find((item) => item.clientOrderId === clientOrderId);
+        if (!order) return current;
+        next.approvalQueue = next.approvalQueue.filter(
+          (item) => item.clientOrderId !== clientOrderId
+        );
+        logEvent(
+          next,
+          'info',
+          `Approval rejected ${order.symbol}`,
+          `${order.side} ${order.qty} shares were rejected before broker submission.`
+        );
+        reportOperatorAction({
+          type: 'reject-intent',
+          title: `Approval rejected ${order.symbol}`,
+          detail: `${order.side} ${order.qty} shares were rejected before broker submission.`,
+          symbol: order.symbol,
+          level: 'warn',
+        }).catch(() => null);
+        stateRef.current = next;
+        liveIntentRequestIdsRef.current.delete(clientOrderId);
+        return next;
+      });
+    } catch (error) {
+      setLiveIntentApprovalError(error instanceof Error ? error.message : 'unknown error');
+    } finally {
+      liveIntentApprovalBusyRef.current.delete(clientOrderId);
+      setLiveIntentApprovalBusyId('');
+    }
   };
 
   return (
@@ -253,6 +386,9 @@ export function TradingSystemProvider({ children }: { children: React.ReactNode 
         refreshSession,
         refreshData: runCycle,
         actionGuardNotice,
+        liveIntentApprovalError,
+        liveIntentApprovalBusyId,
+        resolvedLiveIntentRequestIds,
         clearActionGuardNotice: () => setActionGuardNotice(null),
         setMode,
         updateToggle,

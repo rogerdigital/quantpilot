@@ -371,6 +371,7 @@ export async function approveExecutionPlan(
   planId: string,
   payload: {
     actor?: string;
+    reason?: string;
   } = {}
 ) {
   const response = await fetch(`${API_PREFIX}/execution/plans/${planId}/approve`, {

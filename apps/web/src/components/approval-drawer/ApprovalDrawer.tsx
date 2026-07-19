@@ -23,8 +23,11 @@ import {
 type Props = {
   locale: AppLocale;
   queue: BrokerOrder[];
-  onApprove: (clientOrderId: string) => void;
-  onReject: (clientOrderId: string) => void;
+  onApprove: (clientOrderId: string) => void | Promise<void>;
+  onReject: (clientOrderId: string) => void | Promise<void>;
+  approvalError?: string;
+  approvalBusyId?: string;
+  canReview?: boolean;
 };
 
 const copy = {
@@ -34,6 +37,7 @@ const copy = {
     reject: '拒绝',
     dismiss: '稍后处理',
     qty: (qty: number) => `${qty} 股`,
+    permission: '当前账号没有执行审批权限。',
   },
   en: {
     title: 'Pending Live Orders',
@@ -41,10 +45,19 @@ const copy = {
     reject: 'Reject',
     dismiss: 'Later',
     qty: (qty: number) => `${qty} shares`,
+    permission: 'Your account cannot review execution intents.',
   },
 };
 
-export function ApprovalDrawer({ locale, queue, onApprove, onReject }: Props) {
+export function ApprovalDrawer({
+  locale,
+  queue,
+  onApprove,
+  onReject,
+  approvalError = '',
+  approvalBusyId = '',
+  canReview = true,
+}: Props) {
   const [dismissed, setDismissed] = useState(false);
   const t = copy[locale];
 
@@ -65,6 +78,16 @@ export function ApprovalDrawer({ locale, queue, onApprove, onReject }: Props) {
         </div>
 
         <div className={drawerBody}>
+          {approvalError ? (
+            <div className={orderDetail} role="alert">
+              {approvalError}
+            </div>
+          ) : null}
+          {!canReview ? (
+            <div className={orderDetail} role="status">
+              {t.permission}
+            </div>
+          ) : null}
           {queue.map((order, index) => {
             // React list key may fall back to symbol-side, but the approve/reject
             // callbacks must receive the real clientOrderId the store matches on;
@@ -90,6 +113,7 @@ export function ApprovalDrawer({ locale, queue, onApprove, onReject }: Props) {
                   <button
                     type="button"
                     className={approveBtn}
+                    disabled={!canReview || approvalBusyId === order.clientOrderId}
                     onClick={() => onApprove(order.clientOrderId ?? '')}
                   >
                     {t.approve}
@@ -97,6 +121,7 @@ export function ApprovalDrawer({ locale, queue, onApprove, onReject }: Props) {
                   <button
                     type="button"
                     className={rejectBtn}
+                    disabled={!canReview || approvalBusyId === order.clientOrderId}
                     onClick={() => onReject(order.clientOrderId ?? '')}
                   >
                     {t.reject}

@@ -1,8 +1,6 @@
-import {
-  ApprovalQueueTable,
-  OrdersTable,
-  PositionsTable,
-} from '../../../components/business/ConsoleTables.tsx';
+import { useState } from 'react';
+import { approveExecutionPlan } from '../../../app/api/controlPlane.ts';
+import { OrdersTable, PositionsTable } from '../../../components/business/ConsoleTables.tsx';
 import { AsyncState } from '../../../components/common/index.ts';
 import { SectionHeader } from '../../../components/layout/ConsoleChrome.tsx';
 import { useLocale } from '../../../modules/console/console.i18n.tsx';
@@ -13,17 +11,55 @@ import {
   translateRuntimeText,
 } from '../../../modules/console/console.utils.ts';
 import { useExecutionConsoleData } from '../../../modules/console/useExecutionConsoleData.ts';
-import { formatActionGuardNotice } from '../../../modules/permissions/permissionCopy.ts';
 import { useTradingSystem } from '../../../store/trading-system/TradingSystemProvider.tsx';
 
 export function ExecutionPage() {
-  const { state, approveLiveIntent, rejectLiveIntent, hasPermission, actionGuardNotice } =
-    useTradingSystem();
+  const { state, hasPermission, resolvedLiveIntentRequestIds = [] } = useTradingSystem();
   const { locale } = useLocale();
-  const { runtimeEvents, loading, error, retry } = useExecutionConsoleData(
-    state.controlPlane.lastSyncAt
-  );
+  const {
+    plans = [],
+    runtimeEvents,
+    loading,
+    refreshing,
+    error,
+    retry,
+  } = useExecutionConsoleData(state.controlPlane.lastSyncAt);
+  const [approvalBusyId, setApprovalBusyId] = useState('');
+  const [approvalError, setApprovalError] = useState('');
   const canApproveExecution = hasPermission('execution:approve');
+  const localIntentRequestIds = new Set(
+    state.approvalQueue.flatMap((order) => (order.requestId ? [order.requestId] : []))
+  );
+  const resolvedIntentIds = new Set(resolvedLiveIntentRequestIds);
+  const awaitingApprovalPlans = plans.filter(
+    (plan) =>
+      plan.lifecycleStatus === 'awaiting_approval' &&
+      !(
+        plan.metadata?.source === 'live-intent' &&
+        typeof plan.metadata.requestId === 'string' &&
+        (localIntentRequestIds.has(plan.metadata.requestId) ||
+          resolvedIntentIds.has(plan.metadata.requestId))
+      )
+  );
+  const reconciliationPlans = plans.filter((plan) =>
+    ['failed', 'blocked', 'mismatch'].includes(plan.lifecycleStatus)
+  );
+
+  async function approvePlan(planId: string) {
+    setApprovalBusyId(planId);
+    setApprovalError('');
+    try {
+      await approveExecutionPlan(planId, {
+        actor: state.controlPlane.operator || 'control-plane',
+        reason: 'operator_approved',
+      });
+    } catch (nextError) {
+      setApprovalError(nextError instanceof Error ? nextError.message : 'unknown error');
+    } finally {
+      setApprovalBusyId('');
+      retry();
+    }
+  }
 
   return (
     <>
@@ -31,7 +67,7 @@ export function ExecutionPage() {
       <section className="metric-grid metric-grid-4">
         <article className="metric-card">
           <span>{locale === 'zh' ? '待审批' : 'Pending Approvals'}</span>
-          <strong>{state.approvalQueue.length}</strong>
+          <strong>{awaitingApprovalPlans.length}</strong>
         </article>
         <article className="metric-card">
           <span>{locale === 'zh' ? '订单' : 'Orders'}</span>
@@ -59,20 +95,88 @@ export function ExecutionPage() {
               </div>
               <div className="panel-copy">
                 {locale === 'zh'
-                  ? '仅显示需要人工确认的实盘意图。'
-                  : 'Live intents that require an explicit operator decision.'}
+                  ? '服务端已通过风险检查、等待人工确认的执行计划。'
+                  : 'Server-owned execution plans awaiting an explicit operator decision.'}
               </div>
             </div>
-            <div className="panel-badge badge-warn">{state.approvalQueue.length}</div>
+            <div className="panel-badge badge-warn">{awaitingApprovalPlans.length}</div>
           </div>
-          <ApprovalQueueTable
-            onApprove={approveLiveIntent}
-            onReject={rejectLiveIntent}
-            canReview={canApproveExecution}
-          />
-          {actionGuardNotice?.permission === 'execution:approve' ? (
-            <div className="status-copy">{formatActionGuardNotice(locale, actionGuardNotice)}</div>
+          {approvalError ? (
+            <div className="status-copy" role="alert">
+              {locale === 'zh' ? '审批失败：' : 'Approval failed: '}
+              {approvalError}
+            </div>
           ) : null}
+          {error ? (
+            <div className="status-copy" role="alert">
+              {formatAsyncError(
+                locale,
+                error,
+                '执行计划暂不可用。',
+                'Execution plans are unavailable.'
+              )}{' '}
+              <button type="button" className="inline-action" onClick={retry}>
+                {locale === 'zh' ? '刷新执行计划' : 'Refresh execution plans'}
+              </button>
+            </div>
+          ) : null}
+          <div className="focus-list">
+            {awaitingApprovalPlans.map((plan) => {
+              const order = plan.orders[0];
+              const symbol = order?.symbol || plan.strategyName;
+              return (
+                <div className="status-row" key={plan.id}>
+                  <span>
+                    {plan.summary}
+                    {order
+                      ? ` · ${order.side} ${order.qty} ${order.symbol}`
+                      : ` · ${plan.orderCount} ${locale === 'zh' ? '笔订单' : 'orders'}`}
+                  </span>
+                  <button
+                    type="button"
+                    className="inline-action inline-action-approve"
+                    aria-label={
+                      locale === 'zh'
+                        ? `批准执行计划 ${symbol}`
+                        : `Approve execution plan ${symbol}`
+                    }
+                    disabled={
+                      !canApproveExecution ||
+                      plan.riskStatus !== 'approved' ||
+                      Boolean(error) ||
+                      refreshing ||
+                      approvalBusyId === plan.id
+                    }
+                    onClick={() => approvePlan(plan.id)}
+                  >
+                    {approvalBusyId === plan.id
+                      ? locale === 'zh'
+                        ? '审批中...'
+                        : 'Approving...'
+                      : locale === 'zh'
+                        ? '批准并提交'
+                        : 'Approve and submit'}
+                  </button>
+                </div>
+              );
+            })}
+            {!loading && !error && !awaitingApprovalPlans.length ? (
+              <div className="status-copy">
+                {locale === 'zh'
+                  ? '当前没有待审批执行计划。'
+                  : 'No execution plans are awaiting approval.'}
+              </div>
+            ) : null}
+            {reconciliationPlans.map((plan) => (
+              <div className="status-row" key={`review-${plan.id}`}>
+                <span>{plan.summary}</span>
+                <strong>
+                  {locale === 'zh' ? '需要对账' : 'Reconciliation required'} ·{' '}
+                  {plan.lifecycleStatus}
+                </strong>
+              </div>
+            ))}
+          </div>
         </article>
       </section>
 
