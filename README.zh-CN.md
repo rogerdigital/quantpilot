@@ -89,30 +89,43 @@ quantpilot/
 ├── docs/
 │   ├── architecture/
 │   ├── archive/
-│   └── plans/
+│   ├── superpowers/
+│   ├── deployment.md
+│   ├── integrations.md
+│   └── operations-handbook.md
+├── e2e/                       Playwright 端到端测试用例
 └── scripts/
 ```
 
-详细文档：[项目结构](./docs/architecture/project-structure.md) | [运维手册](./docs/operations-handbook.md) | [部署指南](./docs/deployment.md) | [协作指南](./CONTRIBUTING.md)
+详细文档：[项目结构](./docs/architecture/project-structure.md) | [集成指南](./docs/integrations.md) | [运维手册](./docs/operations-handbook.md) | [部署指南](./docs/deployment.md) | [协作指南](./CONTRIBUTING.md)
 
 ---
 
 ## 开发
 
 ```bash
-npm run dev                 # Vite 开发服务器
+npm run dev                 # Vite 开发服务器（npm start 为别名）
 npm run gateway             # API 网关
+npm run preview             # 预览生产构建
 
 npm run test:web            # 前端测试
 npm run test:api            # API 测试
 npm run test:engine         # 交易引擎测试
+npm run test:e2e            # Playwright 端到端测试（首次运行会安装 Chromium）
+```
 
+端到端测试需要运行中的开发服务器和网关；首次需执行
+`npx playwright install chromium` 安装浏览器。详见
+[协作指南](./CONTRIBUTING.md)。
+
+```bash
 npm run typecheck
 npm run build
 npm run verify
 ```
 
-Pre-push hook 自动执行 `verify`。
+`verify` 包含所有检查、测试、typecheck、build 和 e2e。Pre-push hook
+自动执行 `verify`。
 
 ---
 

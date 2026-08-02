@@ -89,30 +89,43 @@ quantpilot/
 ├── docs/
 │   ├── architecture/
 │   ├── archive/
-│   └── plans/
+│   ├── superpowers/
+│   ├── deployment.md
+│   ├── integrations.md
+│   └── operations-handbook.md
+├── e2e/                       Playwright end-to-end specs
 └── scripts/
 ```
 
-Further reading: [Project Structure](./docs/architecture/project-structure.md) | [Operations Handbook](./docs/operations-handbook.md) | [Deployment Guide](./docs/deployment.md) | [Contributing](./CONTRIBUTING.md)
+Further reading: [Project Structure](./docs/architecture/project-structure.md) | [Integrations](./docs/integrations.md) | [Operations Handbook](./docs/operations-handbook.md) | [Deployment Guide](./docs/deployment.md) | [Contributing](./CONTRIBUTING.md)
 
 ---
 
 ## Development
 
 ```bash
-npm run dev                 # Vite dev server
+npm run dev                 # Vite dev server (npm start is an alias)
 npm run gateway             # API gateway
+npm run preview             # Preview the production build
 
 npm run test:web            # Vitest frontend tests
 npm run test:api            # API tests
 npm run test:engine         # Trading engine tests
+npm run test:e2e            # Playwright end-to-end tests (installs Chromium on first run)
+```
 
+End-to-end tests run against the live dev server and gateway; install the
+browser once with `npx playwright install chromium`. See
+[Contributing](./CONTRIBUTING.md) for details.
+
+```bash
 npm run typecheck
 npm run build
 npm run verify
 ```
 
-Pre-push hook runs `verify` automatically.
+`verify` runs all checks, tests, typecheck, build, and the e2e suite. The
+pre-push hook runs `verify` automatically.
 
 ---
 
